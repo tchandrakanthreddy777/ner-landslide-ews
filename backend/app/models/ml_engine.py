@@ -4,6 +4,9 @@ import numpy as np
 import pandas as pd
 import shap
 
+from app.models.train_model import train_and_save
+
+
 MODEL_PATH = Path(__file__).resolve().parents[2] / "data" / "model.joblib"
 
 FRIENDLY_NAMES = {
@@ -22,6 +25,8 @@ FRIENDLY_NAMES = {
 
 class LandslideRiskEngine:
     def __init__(self):
+        if not MODEL_PATH.exists():
+            train_and_save()
         bundle = joblib.load(MODEL_PATH)
         self.model = bundle["model"]
         self.features = bundle["features"]
