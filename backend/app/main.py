@@ -363,3 +363,116 @@ def update_alert_action(alert_id: str, payload: AlertDispatchRequest):
             })
             return {"ok": True, "alert": alert}
     return {"ok": False, "detail": "Alert not found"}
+
+from datetime import datetime, timezone
+from uuid import uuid4
+from pydantic import BaseModel
+
+class AlertActionPayload(BaseModel):
+    action: str = "dispatch"  # "verify", "dispatch", or "resolve"
+    notes: str | None = None
+
+ALERT_PRECAUTIONS = {
+    "CRITICAL": [
+        "Evacuate settlements and structures along the slope toe and crown immediately.",
+        "Halt heavy and night-time transit on vulnerable hill corridors.",
+        "Activate disaster response teams and open emergency shelters.",
+    ],
+    "HIGH": [
+        "Restrict non-essential movement and monitor road cuts continuously.",
+        "Clear roadside drains and culverts to relieve slope water pressure.",
+        "Keep response machinery and medical support on standby.",
+    ],
+    "MODERATE": [
+        "Issue travel caution advisory during intense rainfall.",
+        "Inspect drainage channels, retaining walls, and culverts.",
+        "Keep local ward and field observers on alert.",
+    ],
+    "LOW": [
+        "Continue routine rainfall, moisture, and tilt sensor monitoring.",
+        "Maintain standard drainage and slope inspection schedules.",
+    ],
+}
+
+ALERTS_DB: list[dict] = []
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+def push_alert(
+    zone_id: str,
+    district: str,
+    lat: float,
+    lon: float,
+    risk_level: str,
+    message: str,
+) -> dict:
+    level = risk_level.upper()
+    entry = {
+        "id": f"ALT-{uuid4().hex[:8].upper()}",
+        "zone_id": zone_id,
+        "district": district,
+        "lat": lat,
+        "lon": lon,
+        "risk_level": level,
+        "message": message,
+        "precautions": ALERT_PRECAUTIONS.get(level, ALERT_PRECAUTIONS["MODERATE"]),
+        "status": "active",
+        "created_at": _utc_now(),
+        "updated_at": _utc_now(),
+        "history": [
+            {"event": "created", "status": "active", "at": _utc_now(), "note": message}
+        ],
+    }
+    ALERTS_DB.insert(0, entry)
+    return entry
+
+@app.get("/api/v1/alerts")
+def get_alerts():
+    active = [a for a in ALERTS_DB if a["status"] != "resolved"]
+    return {
+        "active_count": len(active),
+        "total_count": len(ALERTS_DB),
+        "active_alerts": active,
+        "history": ALERTS_DB,
+    }
+
+@app.post("/api/v1/alerts/trigger")
+def trigger_alert(
+    zone_id: str = "NER-ML-01",
+    district: str = "East Khasi Hills, Meghalaya",
+    lat: float = 25.5788,
+    lon: float = 91.8933,
+    risk_level: str = "CRITICAL",
+    message: str | None = None,
+):
+    alert = push_alert(
+        zone_id=zone_id,
+        district=district,
+        lat=lat,
+        lon=lon,
+        risk_level=risk_level,
+        message=message or f"{risk_level.upper()} landslide alert for {zone_id} ({district}).",
+    )
+    return {"ok": True, "alert": alert}
+
+@app.post("/api/v1/alerts/{alert_id}/action")
+def act_on_alert(alert_id: str, body: AlertActionPayload):
+    action_map = {
+        "verify": "verified",
+        "dispatch": "dispatched",
+        "resolve": "resolved",
+    }
+    for alert in ALERTS_DB:
+        if alert["id"] == alert_id:
+            new_status = action_map.get(body.action.lower(), "dispatched")
+            alert["status"] = new_status
+            alert["updated_at"] = _utc_now()
+            alert["history"].append({
+                "event": body.action.lower(),
+                "status": new_status,
+                "at": alert["updated_at"],
+                "note": body.notes or f"Alert marked {new_status}",
+            })
+            return {"ok": True, "alert": alert}
+    return {"ok": False, "detail": "Alert not found"}
