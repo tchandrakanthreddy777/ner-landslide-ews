@@ -1,0 +1,75 @@
+
+[
+  {
+    "id": "NER-ML-01",
+    "name": "Sonapur Corridor (NH-6)",
+    "state": "Meghalaya",
+    "lat": 25.125,
+    "lon": 92.365,
+    "road": "NH-6 (Shillong - Silchar)",
+    "slope_deg": 44.0,
+    "geology_fragility": 0.85,
+    "ndvi_index": 0.42,
+    "road_cut_factor": 0.88
+  },
+  {
+    "id": "NER-SK-02",
+    "name": "Tadong - Gangtok Stretch (NH-10)",
+    "state": "Sikkim",
+    "lat": 27.305,
+    "lon": 88.595,
+    "road": "NH-10 (Sevoke - Gangtok)",
+    "slope_deg": 48.0,
+    "geology_fragility": 0.90,
+    "ndvi_index": 0.38,
+    "road_cut_factor": 0.92
+  },
+  {
+    "id": "NER-AS-03",
+    "name": "Jatinga - Harangajao Hills",
+    "state": "Assam (Dima Hasao)",
+    "lat": 25.130,
+    "lon": 93.020,
+    "road": "NH-27 / Hill Rail Corridor",
+    "slope_deg": 39.0,
+    "geology_fragility": 0.80,
+    "ndvi_index": 0.50,
+    "road_cut_factor": 0.78
+  },
+  {
+    "id": "NER-AR-04",
+    "name": "Bhalukpong - Bomdila Escarpment",
+    "state": "Arunachal Pradesh",
+    "lat": 27.105,
+    "lon": 92.630,
+    "road": "NH-13 (Trans-Arunachal Highway)",
+    "slope_deg": 46.0,
+    "geology_fragility": 0.86,
+    "ndvi_index": 0.46,
+    "road_cut_factor": 0.85
+  },
+  {
+    "id": "NER-NL-05",
+    "name": "Kohima - Peducha Ridge",
+    "state": "Nagaland",
+    "lat": 25.630,
+    "lon": 94.020,
+    "road": "NH-29 (Dimapur - Kohima)",
+    "slope_deg": 42.0,
+    "geology_fragility": 0.82,
+    "ndvi_index": 0.45,
+    "road_cut_factor": 0.82
+  },
+  {
+    "id": "NER-MZ-06",
+    "name": "Aizawl - Sairang Slope",
+    "state": "Mizoram",
+    "lat": 23.720,
+    "lon": 92.680,
+    "road": "NH-54 / Aizawl Bypass",
+    "slope_deg": 41.0,
+    "geology_fragility": 0.84,
+    "ndvi_index": 0.40,
+    "road_cut_factor": 0.84
+  }
+]
