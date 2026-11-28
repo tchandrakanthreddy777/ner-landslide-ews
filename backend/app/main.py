@@ -251,3 +251,115 @@ from fastapi.staticfiles import StaticFiles
 
 DASHBOARD_DIR = Path(__file__).resolve().parent / "dashboard"
 app.mount("/", StaticFiles(directory=str(DASHBOARD_DIR), html=True), name="static")
+
+from datetime import datetime, timezone
+from uuid import uuid4
+from pydantic import BaseModel
+
+class AlertDispatchRequest(BaseModel):
+    action: str = "dispatch"  # "verify", "dispatch", or "resolve"
+    notes: str | None = None
+
+DEFAULT_PRECAUTIONS = {
+    "CRITICAL": [
+        "Evacuate settlements and structures at the toe or crown of the slope immediately.",
+        "Stop all heavy and night-time vehicle movement along affected hill corridors.",
+        "Activate emergency response teams and open relief shelter assembly points.",
+    ],
+    "HIGH": [
+        "Restrict non-essential transit and monitor road cuts continuously.",
+        "Clear roadside drains and culverts to prevent slope waterlogging.",
+        "Place quick-response machinery and medical units on standby.",
+    ],
+    "MODERATE": [
+        "Issue public advisory for cautious travel during intense rainfall.",
+        "Inspect retaining walls, culverts, and drainage channels.",
+        "Keep field observers and local ward teams on watch.",
+    ],
+    "LOW": [
+        "Continue routine sensor telemetry and rainfall monitoring.",
+        "Maintain baseline drainage and slope inspection schedule.",
+    ],
+}
+
+ZONE_LOCATIONS = {
+    "NER-ML-01": {"district": "East Khasi Hills, Meghalaya", "lat": 25.5788, "lon": 91.8933},
+}
+
+ALERTS_STORE: list[dict] = []
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+def create_alert(
+    zone_id: str,
+    risk_level: str,
+    message: str,
+    district: str | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    precautions: list[str] | None = None,
+) -> dict:
+    level = risk_level.upper()
+    loc = ZONE_LOCATIONS.get(zone_id, {"district": district or "NER Corridor", "lat": lat or 25.5788, "lon": lon or 91.8933})
+    alert = {
+        "id": f"ALT-{uuid4().hex[:8].upper()}",
+        "zone_id": zone_id,
+        "district": district or loc["district"],
+        "lat": lat if lat is not None else loc["lat"],
+        "lon": lon if lon is not None else loc["lon"],
+        "risk_level": level,
+        "message": message,
+        "precautions": precautions or DEFAULT_PRECAUTIONS.get(level, DEFAULT_PRECAUTIONS["MODERATE"]),
+        "status": "active",
+        "created_at": _now_iso(),
+        "updated_at": _now_iso(),
+        "history": [
+            {"event": "generated", "status": "active", "timestamp": _now_iso(), "note": message}
+        ],
+    }
+    ALERTS_STORE.insert(0, alert)
+    return alert
+
+@app.get("/api/v1/alerts")
+def list_alerts(status: str | None = None):
+    items = ALERTS_STORE
+    if status:
+        items = [a for a in items if a["status"].lower() == status.lower()]
+    active = [a for a in ALERTS_STORE if a["status"] in ("active", "verified", "dispatched")]
+    return {
+        "active_count": len(active),
+        "total_count": len(ALERTS_STORE),
+        "active_alerts": active,
+        "history": items,
+    }
+
+@app.post("/api/v1/alerts/test")
+def trigger_test_alert(zone_id: str = "NER-ML-01", risk_level: str = "CRITICAL"):
+    alert = create_alert(
+        zone_id=zone_id,
+        risk_level=risk_level,
+        message=f"{risk_level.upper()} landslide warning triggered for {zone_id} due to severe rainfall & soil saturation.",
+    )
+    return {"ok": True, "alert": alert}
+
+@app.post("/api/v1/alerts/{alert_id}/action")
+def update_alert_action(alert_id: str, payload: AlertDispatchRequest):
+    for alert in ALERTS_STORE:
+        if alert["id"] == alert_id:
+            status_map = {
+                "verify": "verified",
+                "dispatch": "dispatched",
+                "resolve": "resolved",
+            }
+            new_status = status_map.get(payload.action.lower(), "dispatched")
+            alert["status"] = new_status
+            alert["updated_at"] = _now_iso()
+            alert["history"].append({
+                "event": payload.action.lower(),
+                "status": new_status,
+                "timestamp": alert["updated_at"],
+                "note": payload.notes or f"Alert marked as {new_status}",
+            })
+            return {"ok": True, "alert": alert}
+    return {"ok": False, "detail": "Alert not found"}
