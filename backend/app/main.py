@@ -246,3 +246,10 @@ async def websocket_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         if ws in CLIENTS:
             CLIENTS.remove(ws)
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+if STATIC_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

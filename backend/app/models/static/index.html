@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NER Landslide Early Warning System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="border-b border-slate-800 bg-slate-900/90 sticky top-0 z-20 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-bold tracking-tight text-emerald-400">NER Landslide Early Warning System</h1>
+      <p class="text-xs text-slate-400">Live Telemetry • Stress Simulation • Authority Alert Dispatch • Field Reports</p>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="system-status" class="text-xs px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Connecting...</span>
+      <button onclick="loadAll(true)" class="text-xs bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 rounded-lg font-medium transition">Refresh Live Data</button>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 space-y-8">
+    <!-- Action Feedback Banner -->
+    <div id="action-banner" class="hidden rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-4">
+      <span id="action-message"></span>
+      <button onclick="document.getElementById('action-banner').classList.add('hidden')" class="text-xs opacity-75 hover:opacity-100">Dismiss</button>
+    </div>
+
+    <!-- Active Alerts Section -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold text-amber-400">Active & Verified Alerts</h2>
+        <span id="alert-count" class="text-xs text-slate-400">0 alerts</span>
+      </div>
+      <div id="alerts-container" class="grid gap-4 md:grid-cols-2"></div>
+    </section>
+
+    <!-- Monitored Corridors Section -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold text-slate-200">Monitored Corridors (North East India)</h2>
+        <span id="zone-count" class="text-xs text-slate-400">Loading corridors...</span>
+      </div>
+      <div id="zones-container" class="grid gap-4 md:grid-cols-2 lg:grid-cols-3"></div>
+    </section>
+
+    <!-- Simulator & Field Report Controls -->
+    <section class="grid gap-6 lg:grid-cols-2">
+      <!-- Hazard Simulator -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+        <div>
+          <h3 class="text-base font-semibold text-sky-400">Hazard Stress Simulator</h3>
+          <p class="text-xs text-slate-400">Run high-risk storm readings or reset a corridor back to baseline.</p>
+        </div>
+
+        <form id="sim-form" class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Zone ID</label>
+            <input id="sim-zone" value="NER-ML-01" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">24h Rain (mm)</label>
+              <input id="sim-rain24" type="number" step="any" value="220" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Soil Moisture (%)</label>
+              <input id="sim-moisture" type="number" step="any" value="88" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Inclinometer Tilt (°)</label>
+              <input id="sim-tilt" type="number" step="any" value="2.4" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Pore Pressure (kPa)</label>
+              <input id="sim-pore" type="number" step="any" value="68" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-2">
+            <button type="submit" class="bg-rose-600 hover:bg-rose-500 px-4 py-2 rounded-lg font-medium text-xs transition">Simulate Critical Storm</button>
+            <button type="button" onclick="resetZone()" class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg font-medium text-xs transition">Reset to Baseline</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Field Report -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+        <div>
+          <h3 class="text-base font-semibold text-emerald-400">Submit Citizen / Field Report</h3>
+          <p class="text-xs text-slate-400">Report slope cracks, mudflow, or road blocks in real time.</p>
+        </div>
+
+        <form id="report-form" class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Zone ID</label>
+            <input id="rep-zone" value="NER-ML-01" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Reporter Name</label>
+            <input id="rep-name" value="Field Observer" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Observation</label>
+            <textarea id="rep-obs" rows="3" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100" required>Tension cracks and minor debris fall observed along highway embankment.</textarea>
+          </div>
+          <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg font-medium text-xs transition">Submit Field Report</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const API = window.location.origin.includes("onrender.com")
+      ? `${window.location.origin}/api/v1`
+      : "https://ner-landslide-ews.onrender.com/api/v1";
+
+    function showBanner(msg, type = "info") {
+      const banner = document.getElementById("action-banner");
+      const text = document.getElementById("action-message");
+      banner.classList.remove("hidden", "bg-emerald-950/70", "border-emerald-500/40", "text-emerald-200", "bg-rose-950/70", "border-rose-500/40", "text-rose-200", "bg-slate-900", "border-slate-700", "text-slate-200");
+      if (type === "success") {
+        banner.classList.add("bg-emerald-950/70", "border-emerald-500/40", "text-emerald-200");
+      } else if (type === "error") {
+        banner.classList.add("bg-rose-950/70", "border-rose-500/40", "text-rose-200");
+      } else {
+        banner.classList.add("bg-slate-900", "border-slate-700", "text-slate-200");
+      }
+      text.textContent = msg;
+    }
+
+    function tierBadge(tier) {
+      if (tier === "CRITICAL") return "bg-rose-500/20 text-rose-300 border-rose-500/40";
+      if (tier === "HIGH") return "bg-orange-500/20 text-orange-300 border-orange-500/40";
+      if (tier === "MODERATE") return "bg-amber-500/20 text-amber-300 border-amber-500/40";
+      return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+    }
+
+    function extractList(data, keys = []) {
+      if (Array.isArray(data)) return data;
+      if (data && typeof data === "object") {
+        for (const k of keys) {
+          if (Array.isArray(data[k])) return data[k];
+        }
+        return Object.values(data).filter(v => v && typeof v === "object");
+      }
+      return [];
+    }
+
+    async function loadAll(showToast = false) {
+      const statusEl = document.getElementById("system-status");
+      try {
+        const [healthRes, zonesRes, alertsRes] = await Promise.all([
+          fetch(`${API}/health`),
+          fetch(`${API}/zones`),
+          fetch(`${API}/alerts`)
+        ]);
+
+        if (!healthRes.ok || !zonesRes.ok) {
+          throw new Error(`HTTP ${zonesRes.status}`);
+        }
+
+        const health = await healthRes.json();
+        statusEl.textContent = `API: ${(health.status || "ONLINE").toUpperCase()}`;
+        statusEl.className = "text-xs px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+
+        const zonesData = await zonesRes.json();
+        const zones = extractList(zonesData, ["zones", "items", "data"]);
+        document.getElementById("zone-count").textContent = `${zones.length} corridor(s)`;
+        document.getElementById("zones-container").innerHTML = zones.map(z => {
+          const zId = z.zone_id || z.id || "";
+          const zName = z.zone_name || z.name || zId || "Monitored Zone";
+          return `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="text-xs font-mono text-slate-400">${zId}</span>
+                  <h3 class="font-semibold text-slate-100">${zName}</h3>
+                  <p class="text-xs text-slate-400">${z.state || ""}</p>
+                </div>
+                <span class="text-xs px-2.5 py-1 rounded-lg border font-semibold ${tierBadge(z.tier)}">${z.tier || "LOW"} (${z.risk_score ?? 0})</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs text-slate-300 pt-2 border-t border-slate-800">
+                <div>24h Rain: <span class="font-semibold">${z.rain_24h_mm ?? "-"} mm</span></div>
+                <div>Moisture: <span class="font-semibold">${z.soil_moisture_pct ?? "-"}%</span></div>
+                <div>Tilt: <span class="font-semibold">${z.inclinometer_tilt_deg ?? "-"}°</span></div>
+                <div>Road: <span class="font-semibold">${z.road_status || "OPEN"}</span></div>
+              </div>
+            </div>
+          `;
+        }).join("") || `<div class="text-sm text-slate-400 bg-slate-900 border border-slate-800 rounded-xl p-4">No zone records returned.</div>`;
+
+        let alerts = [];
+        if (alertsRes.ok) {
+          alerts = extractList(await alertsRes.json(), ["alerts", "items", "data"]);
+        }
+        document.getElementById("alert-count").textContent = `${alerts.length} alert(s)`;
+        document.getElementById("alerts-container").innerHTML = alerts.length
+          ? alerts.map(a => {
+              const alertId = a.id || a.alert_id;
+              const verified = Boolean(a.verified_by_authority || a.status === "dispatched");
+              return `
+                <div class="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-mono text-xs text-amber-300">${alertId || "ALERT"} • ${a.zone_id || ""}</span>
+                    <span class="text-xs px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold">${a.tier || "CRITICAL"} (${a.risk_score ?? 100})</span>
+                  </div>
+                  <p class="text-sm text-slate-200">${a.message_en || a.zone_name || "High landslide risk detected."}</p>
+                  <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+                    <span class="text-xs text-slate-400">${verified ? "Verified & Dispatched" : "Pending Authority Verification"}</span>
+                    ${(!verified && alertId) ? `<button onclick="verifyAlert('${alertId}')" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs px-3 py-1 rounded-lg transition">Verify & Dispatch</button>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<div class="text-sm text-slate-400 bg-slate-900/60 border border-slate-800 rounded-xl p-4">No active alerts right now. Run a storm simulation below to trigger one.</div>`;
+
+        if (showToast) showBanner("Live dashboard synced with backend.", "success");
+      } catch (err) {
+        statusEl.textContent = "Waking Render...";
+        statusEl.className = "text-xs px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40";
+        showBanner("Backend is waking up or unreachable. Wait ~30–50s on Render free tier and click Refresh Live Data.", "info");
+      }
+    }
+
+    async function verifyAlert(alertId) {
+      try {
+        const res = await fetch(`${API}/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        showBanner(`Alert ${alertId} verified and dispatched (${data.status || "ok"}).`, "success");
+        loadAll();
+      } catch (err) {
+        showBanner(`Verify failed: ${err.message}`, "error");
+      }
+    }
+
+    document.getElementById("sim-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const zoneId = document.getElementById("sim-zone").value.trim();
+      const rain24 = Number(document.getElementById("sim-rain24").value);
+      try {
+        const res = await fetch(`${API}/simulate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            zone_id: zoneId,
+            rain_1h_mm: 45,
+            rain_24h_mm: rain24,
+            rain_48h_mm: Number((rain24 * 1.5).toFixed(1)),
+            soil_moisture_pct: Number(document.getElementById("sim-moisture").value),
+            soil_moisture_delta_3h: 14,
+            inclinometer_tilt_deg: Number(document.getElementById("sim-tilt").value),
+            pore_pressure_kpa: Number(document.getElementById("sim-pore").value)
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
+        showBanner(`Simulation complete for ${zoneId}: Tier ${data.tier || "UPDATED"} (Risk ${data.risk_score ?? ""}).`, "success");
+        loadAll();
+      } catch (err) {
+        showBanner(`Simulation error: ${err.message}`, "error");
+      }
+    });
+
+    async function resetZone() {
+      const zoneId = document.getElementById("sim-zone").value.trim();
+      try {
+        const res = await fetch(`${API}/simulate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            zone_id: zoneId,
+            rain_1h_mm: 2,
+            rain_24h_mm: 18,
+            rain_48h_mm: 29,
+            soil_moisture_pct: 46,
+            soil_moisture_delta_3h: 0.6,
+            inclinometer_tilt_deg: 0.25,
+            pore_pressure_kpa: 15.3
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
+        showBanner(`${zoneId} reset to baseline (${data.tier || "LOW"}).`, "success");
+        loadAll();
+      } catch (err) {
+        showBanner(`Reset error: ${err.message}`, "error");
+      }
+    }
+
+    document.getElementById("report-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch(`${API}/reports`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            zone_id: document.getElementById("rep-zone").value.trim(),
+            reporter_name: document.getElementById("rep-name").value.trim(),
+            observation: document.getElementById("rep-obs").value.trim()
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(JSON.stringify(data.detail || data));
+        showBanner("Field observation submitted successfully.", "success");
+        loadAll();
+      } catch (err) {
+        showBanner(`Report error: ${err.message}`, "error");
+      }
+    });
+
+    loadAll();
+  </script>
+</body>
+</html>
