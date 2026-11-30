@@ -302,5 +302,384 @@
     refreshState();
     setInterval(refreshState, 4000);
   </script>
-</body>
-</html>
+
+<head>
+   <title>NER Landslide Early Warning & Control Room</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <header class="border-b border-slate-800 bg-slate-900/90 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-lg font-bold text-white">North Eastern Region (NER) Landslide EWS</h1>
+        <p class="text-xs text-slate-400">8-State Risk Map · Smart Sensors · AI Risk Engine · Live Alerts · Citizen Reports · Control Room</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <label for="state-filter" class="text-xs text-slate-400">NER State:</label>
+        <select id="state-filter" onchange="refreshAll()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+          <option value="ALL">All 8 NER States</option>
+          <option value="Arunachal Pradesh">Arunachal Pradesh</option>
+          <option value="Assam">Assam</option>
+          <option value="Manipur">Manipur</option>
+          <option value="Meghalaya">Meghalaya</option>
+          <option value="Mizoram">Mizoram</option>
+          <option value="Nagaland">Nagaland</option>
+          <option value="Sikkim">Sikkim</option>
+          <option value="Tripura">Tripura</option>
+        </select>
+        <button type="button" onclick="refreshAll()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">Sync Live</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-8">
+    <!-- 4. Automatic Warning Banner -->
+    <section id="alert-banner" class="hidden rounded-2xl border border-red-500/60 bg-red-950/60 p-4"></section>
+
+    <!-- 1. Live NER Risk Map + 3. AI Risk Prediction -->
+    <section class="grid gap-6 lg:grid-cols-3">
+      <div class="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-base font-bold text-white">1. Live NER Risk Map (8 States, Corridors & Villages)</h2>
+            <p class="text-xs text-slate-400">Click any marker to inspect risk score, road connectivity, vulnerable villages, and AI explanation</p>
+          </div>
+          <div class="flex items-center gap-3 text-[11px]">
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></i>Critical</span>
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></i>High</span>
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-yellow-400 inline-block"></i>Moderate</span>
+            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-green-500 inline-block"></i>Low</span>
+          </div>
+        </div>
+        <div id="ner-map" class="w-full h-96 rounded-xl border border-slate-800 z-10"></div>
+      </div>
+
+      <div class="rounded-2xl border border-slate-800 bg-slate-900 p-4 flex flex-col justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white">3. AI Risk Prediction & Explanation</h2>
+          <p class="text-xs text-slate-400 mb-3">Real-time risk score, danger window, and factor breakdown</p>
+          <div id="ai-prediction-card" class="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2 text-xs"></div>
+        </div>
+        <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
+          <button type="button" onclick="simulateSelectedStorm()" class="flex-1 px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white">Simulate Critical Storm</button>
+          <button type="button" onclick="resetSelectedZone()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Reset</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Smart Sensor Monitoring -->
+    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-white">2. Smart Sensor Monitoring (Rainfall, Moisture, Movement, Temp & Humidity)</h2>
+          <p class="text-xs text-slate-400">Adjust simulated sensor readings for any zone and push live updates to the AI engine</p>
+        </div>
+      </div>
+      <div id="zones-grid" class="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-5"></div>
+
+      <form id="sensor-form" onsubmit="submitSensorUpdate(event)" class="grid gap-3 md:grid-cols-6 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs">
+        <div>
+          <label class="block text-slate-400 mb-1">Zone</label>
+          <select id="s-zone" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5"></select>
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Rainfall (mm/hr)</label>
+          <input id="s-rain" type="number" step="0.5" value="78" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Soil Moisture (%)</label>
+          <input id="s-moist" type="number" step="0.5" value="84" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Movement (mm)</label>
+          <input id="s-move" type="number" step="0.1" value="13.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Temp (°C) / Hum (%)</label>
+          <div class="flex gap-1">
+            <input id="s-temp" type="number" step="0.5" value="17" class="w-1/2 bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5" required />
+            <input id="s-hum" type="number" step="1" value="92" class="w-1/2 bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5" required />
+          </div>
+        </div>
+        <div class="flex items-end">
+          <button type="submit" class="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Update Sensors</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 4. Automatic Warning System: Active Alerts, Precautions & History -->
+    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-white">4. Automatic Warning System & Alert History</h2>
+          <p class="text-xs text-slate-400">Affected locations, recommended precautions, dispatch actions, and full alert log</p>
+        </div>
+        <button type="button" onclick="triggerManualAlert()" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white">Generate Alert for Selected Zone</button>
+      </div>
+      <div class="grid gap-5 lg:grid-cols-2">
+        <div class="space-y-3">
+          <h3 class="text-sm font-semibold text-red-300">Active Warnings & Precautions</h3>
+          <div id="active-alerts-box" class="space-y-2.5"></div>
+          <div id="precautions-box" class="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs"></div>
+        </div>
+        <div>
+          <h3 class="text-sm font-semibold text-sky-300 mb-2">Alert History Log</h3>
+          <div id="alert-history-box" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Citizen Reporting + Admin Verification -->
+    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+      <h2 class="text-base font-bold text-white mb-1">5. Citizen Reporting & Admin Verification</h2>
+      <p class="text-xs text-slate-400 mb-4">Submit photo evidence, GPS/map coordinates, road blockages, or slope cracks—and verify in the admin queue</p>
+      <div class="grid gap-6 lg:grid-cols-2">
+        <form id="citizen-report-form" onsubmit="submitCitizenReport(event)" class="space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label class="block text-slate-400 mb-1">Reporter Name</label>
+              <input id="r-name" type="text" placeholder="e.g. Tenzing Dorjee" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Zone</label>
+              <select id="r-zone" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5"></select>
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label class="block text-slate-400 mb-1">Issue Type</label>
+              <select id="r-type" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
+                <option value="road_blockage">Road Blockage</option>
+                <option value="slope_crack">Visible Slope Crack / Bulge</option>
+                <option value="mudflow">Mudflow / Debris Runout</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Road Impact</label>
+              <select id="r-road" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
+                <option value="Full Road Blocked">Full Road Blocked</option>
+                <option value="Partial Lane Closure">Partial Lane Closure</option>
+                <option value="Village Approach Cut Off">Village Approach Cut Off</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-3 items-end">
+            <div>
+              <label class="block text-slate-400 mb-1">Latitude</label>
+              <input id="r-lat" type="number" step="0.0001" value="25.2702" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Longitude</label>
+              <input id="r-lon" type="number" step="0.0001" value="91.7323" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
+            </div>
+            <button type="button" onclick="useDeviceLocation()" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-medium">Use My GPS</button>
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">Observation Details</label>
+            <textarea id="r-desc" rows="2" placeholder="Describe slope crack width, fallen boulders, or blocked highway..." class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required></textarea>
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">Upload Photograph</label>
+            <input id="r-photo" type="file" accept="image/*" class="w-full text-slate-300 file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-slate-800 file:text-white" />
+          </div>
+          <button type="submit" class="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Submit Field Report</button>
+        </form>
+
+        <div id="reports-feed" class="space-y-2.5 max-h-[28rem] overflow-y-auto pr-1"></div>
+      </div>
+    </section>
+
+    <!-- 6. Disaster Management Control Room -->
+    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-5">
+      <div>
+        <h2 class="text-base font-bold text-white">6. Disaster Management Control Room</h2>
+        <p class="text-xs text-slate-400">District-wise risk statistics, emergency response priority, road connectivity, and historical incidents</p>
+      </div>
+      <div class="grid gap-5 lg:grid-cols-2">
+        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
+          <h3 class="text-sm font-semibold text-amber-300 mb-2">District-Wise Risk Statistics</h3>
+          <div id="cr-districts" class="space-y-2 text-xs"></div>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
+          <h3 class="text-sm font-semibold text-red-300 mb-2">Emergency Response Priority Queue</h3>
+          <div id="cr-priority" class="space-y-2 text-xs"></div>
+        </div>
+      </div>
+      <div class="grid gap-5 lg:grid-cols-2">
+        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
+          <h3 class="text-sm font-semibold text-emerald-300 mb-2">Road Connectivity Status</h3>
+          <div id="cr-roads" class="space-y-1.5 text-xs"></div>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
+          <h3 class="text-sm font-semibold text-sky-300 mb-2">Historical Incident Records</h3>
+          <div id="cr-incidents" class="space-y-2 text-xs"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let map, markersLayer;
+    let zonesCache = [];
+    let selectedZoneId = "NER-ML-01";
+
+    function initMap() {
+      map = L.map("ner-map").setView([25.4, 92.2], 6);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18,
+        attribution: "&copy; OpenStreetMap contributors",
+      }).addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+
+      map.on("click", (e) => {
+        document.getElementById("r-lat").value = e.latlng.lat.toFixed(4);
+        document.getElementById("r-lon").value = e.latlng.lng.toFixed(4);
+      });
+    }
+
+    function renderMapAndAI(zones) {
+      markersLayer.clearLayers();
+      zones.forEach((z) => {
+        const marker = L.circleMarker([z.lat, z.lon], {
+          radius: z.risk_tier === "CRITICAL" ? 11 : 8,
+          color: "#ffffff",
+          weight: 1.5,
+          fillColor: z.risk_color,
+          fillOpacity: 0.9,
+        }).addTo(markersLayer);
+
+        marker.bindPopup(`
+          <div style="color:#0f172a;font-size:12px;">
+            <strong>${z.location}</strong> (${z.state})<br/>
+            Risk: <strong>${z.risk_tier} (${z.risk_score}/100)</strong><br/>
+            Road: ${z.road} (<em>${z.road_status}</em>)<br/>
+            Villages: ${z.villages.join(", ")}
+          </div>
+        `);
+        marker.on("click", () => {
+          selectedZoneId = z.zone_id;
+          renderAIPrediction(z);
+        });
+      });
+
+      const activeZone = zones.find((z) => z.zone_id === selectedZoneId) || zones[0];
+      if (activeZone) {
+        selectedZoneId = activeZone.zone_id;
+        renderAIPrediction(activeZone);
+      }
+    }
+
+    function renderAIPrediction(z) {
+      document.getElementById("ai-prediction-card").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sm text-white">${z.zone_id} · ${z.state}</span>
+          <span class="px-2 py-0.5 rounded font-bold text-slate-950" style="background:${z.risk_color}">${z.risk_tier}</span>
+        </div>
+        <div class="text-slate-300">${z.location} (${z.district})</div>
+        <div class="text-lg font-bold text-white">AI Risk Score: ${z.risk_score} / 100</div>
+        <div class="text-amber-300"><strong>Danger Window:</strong> ${z.danger_window}</div>
+        <div class="text-slate-300"><strong>Why High/Current Risk:</strong> ${z.explanation}</div>
+        <div class="text-slate-400"><strong>Road:</strong> ${z.road} (${z.road_status})</div>
+        <div class="text-slate-400"><strong>Vulnerable Villages:</strong> ${z.villages.join(", ")}</div>
+      `;
+    }
+
+    function renderZonesAndSelectors(zones) {
+      const zoneSelects = [document.getElementById("s-zone"), document.getElementById("r-zone")];
+      zoneSelects.forEach((sel) => {
+        const prev = sel.value;
+        sel.innerHTML = zones.map((z) => `<option value="${z.zone_id}">${z.zone_id} — ${z.state} (${z.location})</option>`).join("");
+        if (prev && zones.some((z) => z.zone_id === prev)) sel.value = prev;
+      });
+
+      document.getElementById("zones-grid").innerHTML = zones.map((z) => `
+        <div onclick="selectZone('${z.zone_id}')" class="cursor-pointer rounded-xl border ${z.zone_id === selectedZoneId ? "border-sky-400" : "border-slate-800"} bg-slate-950 p-3.5 text-xs space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-white">${z.state}</span>
+            <span class="px-2 py-0.5 rounded font-bold text-slate-950" style="background:${z.risk_color}">${z.risk_tier} · ${z.risk_score}</span>
+          </div>
+          <div class="text-slate-400">${z.location}</div>
+          <div class="grid grid-cols-2 gap-1 pt-1 text-slate-300">
+            <div>Rain: <b>${z.rainfall_mm} mm/h</b></div>
+            <div>Moisture: <b>${z.soil_moisture_pct}%</b></div>
+            <div>Movement: <b>${z.ground_movement_mm} mm</b></div>
+            <div>Temp/Hum: <b>${z.temperature_c}°C / ${z.humidity_pct}%</b></div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function selectZone(zoneId) {
+      selectedZoneId = zoneId;
+      document.getElementById("s-zone").value = zoneId;
+      document.getElementById("r-zone").value = zoneId;
+      const z = zonesCache.find((item) => item.zone_id === zoneId);
+      if (z) {
+        renderAIPrediction(z);
+        map.setView([z.lat, z.lon], 8);
+      }
+      renderZonesAndSelectors(zonesCache);
+    }
+
+    async function submitSensorUpdate(e) {
+      e.preventDefault();
+      const body = {
+        zone_id: document.getElementById("s-zone").value,
+        rainfall_mm: parseFloat(document.getElementById("s-rain").value),
+        soil_moisture_pct: parseFloat(document.getElementById("s-moist").value),
+        ground_movement_mm: parseFloat(document.getElementById("s-move").value),
+        temperature_c: parseFloat(document.getElementById("s-temp").value),
+        humidity_pct: parseFloat(document.getElementById("s-hum").value),
+        simulate_storm: false,
+        trigger_alert: true,
+      };
+      await fetch("/api/v1/sensors/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      await refreshAll();
+    }
+
+    async function simulateSelectedStorm() {
+      const z = zonesCache.find((x) => x.zone_id === selectedZoneId) || zonesCache[0];
+      if (!z) return;
+      await fetch("/api/v1/sensors/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          zone_id: z.zone_id,
+          rainfall_mm: 95,
+          soil_moisture_pct: 90,
+          ground_movement_mm: 16,
+          temperature_c: z.temperature_c,
+          humidity_pct: 95,
+          simulate_storm: true,
+          trigger_alert: true,
+        }),
+      });
+      await refreshAll();
+    }
+
+    async function resetSelectedZone() {
+      await fetch(`/api/v1/zones/${encodeURIComponent(selectedZoneId)}/reset`, { method: "POST" });
+      await refreshAll();
+    }
+
+    async function triggerManualAlert() {
+      await fetch(`/api/v1/alerts/generate?zone_id=${encodeURIComponent(selectedZoneId)}`, { method: "POST" });
+      await refreshAll();
+    }
+
+    async function runAlertAction(alertId, action) {
+      await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      await refreshAll();
+    }
+  
+
