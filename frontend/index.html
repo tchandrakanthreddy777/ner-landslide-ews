@@ -3,683 +3,542 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NER AI Landslide Early Warning System</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>NER AI Landslide Early Warning & Risk Command</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+      --accent: #38bdf8;
+      --crit: #ef4444;
+      --high: #f97316;
+      --mod: #eab308;
+      --low: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); line-height: 1.45; }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+    }
+    .brand h1 { font-size: 1.15rem; font-weight: 700; }
+    .brand p { font-size: 0.8rem; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, input, textarea, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 0.85rem;
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s; }
+    button:hover { border-color: var(--accent); }
+    .btn-crit { background: #991b1b; border-color: var(--crit); }
+    .btn-accent { background: #0369a1; border-color: var(--accent); }
+    .badge-live {
+      background: rgba(34, 197, 94, 0.15);
+      color: #4ade80;
+      border: 1px solid #22c55e;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    nav {
+      display: flex;
+      gap: 6px;
+      padding: 10px 20px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab-btn { background: transparent; border-color: transparent; color: var(--muted); white-space: nowrap; }
+    .tab-btn.active { background: var(--panel-2); color: var(--accent); border-color: var(--accent); }
+    .container { padding: 18px 20px; display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card h2 { font-size: 0.98rem; color: var(--accent); display: flex; justify-content: space-between; align-items: center; }
+    .col-7 { grid-column: span 7; }
+    .col-5 { grid-column: span 5; }
+    .col-6 { grid-column: span 6; }
+    .col-12 { grid-column: span 12; }
+    @media (max-width: 960px) {
+      .col-7, .col-5, .col-6 { grid-column: span 12; }
+    }
+    #map { width: 100%; height: 390px; border-radius: 8px; border: 1px solid var(--border); z-index: 1; }
+    .legend { display: flex; gap: 14px; font-size: 0.8rem; color: var(--muted); flex-wrap: wrap; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+    .crit { background: var(--crit); }
+    .high { background: var(--high); }
+    .mod { background: var(--mod); }
+    .low { background: var(--low); }
+    .risk-pill { padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .pill-CRITICAL { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid var(--crit); }
+    .pill-HIGH { background: rgba(249,115,22,0.2); color: #fdba74; border: 1px solid var(--high); }
+    .pill-MODERATE { background: rgba(234,179,8,0.2); color: #fde047; border: 1px solid var(--mod); }
+    .pill-LOW { background: rgba(34,197,94,0.2); color: #86efac; border: 1px solid var(--low); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .metric { background: var(--panel-2); padding: 10px; border-radius: 8px; border: 1px solid var(--border); }
+    .metric .label { font-size: 0.75rem; color: var(--muted); }
+    .metric .val { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+    .list-box { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .item { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 0.84rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-size: 0.78rem; }
+    .hidden { display: none !important; }
+    .small { font-size: 0.78rem; color: var(--muted); }
+  </style>
 </head>
-<body class="bg-slate-950 text-slate-100 h-screen flex flex-col overflow-hidden">
-  <!-- Top Bar -->
-  <header class="bg-slate-900 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between">
-    <div class="flex items-center gap-3">
-      <span class="h-3 w-3 rounded-full bg-emerald-400 animate-pulse"></span>
-      <h1 class="font-bold text-base md:text-lg tracking-tight">
-        NER AI Landslide Early Warning &amp; Risk Command
-      </h1>
+<body>
+  <header>
+    <div class="brand">
+      <h1>NER AI Landslide Early Warning & Risk Command</h1>
+      <p>8 North Eastern States • Live Risk Map, Smart Sensors, AI Engine, Auto Alerts, Citizen Reports & Control Room</p>
     </div>
-    <div class="flex items-center gap-3 text-xs">
-      <span id="net-badge" class="px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
-        Online • Live Sync
-      </span>
-      <button onclick="toggleOfflineMode()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">
-        Toggle Offline Test
-      </button>
+    <div class="controls">
+      <span class="badge-live" id="statusBadge">Online • Live Sync</span>
+      <select id="stateFilter" onchange="applyFilters()">
+        <option value="">All 8 NER States</option>
+        <option value="Arunachal Pradesh">Arunachal Pradesh</option>
+        <option value="Assam">Assam</option>
+        <option value="Manipur">Manipur</option>
+        <option value="Meghalaya">Meghalaya</option>
+        <option value="Mizoram">Mizoram</option>
+        <option value="Nagaland">Nagaland</option>
+        <option value="Sikkim">Sikkim</option>
+        <option value="Tripura">Tripura</option>
+      </select>
+      <button class="btn-crit" onclick="simulateStorm()">Simulate Critical Storm</button>
+      <button class="btn-accent" onclick="resetSelectedZone()">Reset Zone</button>
     </div>
   </header>
 
-  <!-- Main 3-Column Layout -->
-  <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-    <!-- Left: Zone Watchlist + Monsoon Storm Simulator -->
-    <aside class="lg:col-span-3 bg-slate-900/80 border-r border-slate-800 p-3 flex flex-col gap-3 overflow-y-auto">
-      <div>
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Monitored NER Slopes
-        </h2>
-        <div id="zone-list" class="space-y-1.5"></div>
+  <nav>
+    <button class="tab-btn active" data-tab="all" onclick="switchTab('all', this)">All Modules</button>
+    <button class="tab-btn" data-tab="map" onclick="switchTab('map', this)">1. Live NER Risk Map</button>
+    <button class="tab-btn" data-tab="sensors" onclick="switchTab('sensors', this)">2. Smart Sensor Monitoring</button>
+    <button class="tab-btn" data-tab="ai" onclick="switchTab('ai', this)">3. AI Risk Prediction</button>
+    <button class="tab-btn" data-tab="alerts" onclick="switchTab('alerts', this)">4. Automatic Warning System</button>
+    <button class="tab-btn" data-tab="reports" onclick="switchTab('reports', this)">5. Citizen Reporting</button>
+    <button class="tab-btn" data-tab="control" onclick="switchTab('control', this)">6. Control Room</button>
+  </nav>
+
+  <main class="container">
+    <!-- 1. LIVE NER RISK MAP -->
+    <section class="card col-7" data-section="map">
+      <h2>
+        <span>1. Live NER Risk Map (8 States, Corridors & Villages)</span>
+        <select id="zoneSelect" onchange="selectZone(this.value)"></select>
+      </h2>
+      <div id="map"></div>
+      <div class="legend">
+        <span><i class="dot crit"></i>Critical</span>
+        <span><i class="dot high"></i>High</span>
+        <span><i class="dot mod"></i>Moderate</span>
+        <span><i class="dot low"></i>Low</span>
+        <span id="corridorInfo" class="small">Click any marker to inspect risk score, road connectivity, and vulnerable villages.</span>
       </div>
+    </section>
 
-      <!-- Storm Simulator -->
-      <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h3 class="text-xs font-bold uppercase text-amber-400">Monsoon Stress Simulator</h3>
-          <span id="sim-zone-label" class="text-[11px] text-slate-400">NER-ML-01</span>
+    <!-- 3. AI RISK PREDICTION & EXPLANATION -->
+    <section class="card col-5" data-section="ai">
+      <h2>
+        <span>3. AI Risk Prediction & Explanation</span>
+        <span id="aiRiskPill" class="risk-pill pill-HIGH">HIGH</span>
+      </h2>
+      <div class="grid-2">
+        <div class="metric">
+          <div class="label">AI Risk Score (0–100)</div>
+          <div class="val" id="aiScore">82 / 100</div>
         </div>
-
-        <div>
-          <div class="flex justify-between text-xs mb-1">
-            <span>24h Rainfall</span>
-            <span id="val-rain" class="font-mono text-sky-300">180 mm</span>
-          </div>
-          <input id="sl-rain" type="range" min="0" max="300" value="180" class="w-full" oninput="updateSliderLabels()" />
+        <div class="metric">
+          <div class="label">Danger Window</div>
+          <div class="val" id="aiWindow">Next 6–12 hrs</div>
         </div>
-
-        <div>
-          <div class="flex justify-between text-xs mb-1">
-            <span>Soil Saturation</span>
-            <span id="val-sm" class="font-mono text-emerald-300">78%</span>
-          </div>
-          <input id="sl-sm" type="range" min="15" max="98" value="78" class="w-full" oninput="updateSliderLabels()" />
-        </div>
-
-        <div>
-          <div class="flex justify-between text-xs mb-1">
-            <span>Ground Tilt</span>
-            <span id="val-tilt" class="font-mono text-rose-300">1.9°</span>
-          </div>
-          <input id="sl-tilt" type="range" min="0" max="5" step="0.1" value="1.9" class="w-full" oninput="updateSliderLabels()" />
-        </div>
-
-        <button onclick="runSimulation()" class="w-full py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs">
-          Simulate Hazard Now
-        </button>
       </div>
-    </aside>
-
-    <!-- Center: GIS Map + Explainability Evidence Card -->
-    <main class="lg:col-span-6 flex flex-col min-h-0">
-      <div id="map" class="flex-1 z-0"></div>
-      <div id="evidence-panel" class="bg-slate-900 border-t border-slate-800 p-3 max-h-52 overflow-y-auto">
-        <div class="flex items-center justify-between mb-1">
-          <h3 id="ev-title" class="font-semibold text-sm text-white">Select a slope zone on the map</h3>
-          <span id="ev-score" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-800">DLHI: --/100</span>
-        </div>
-        <p id="ev-meta" class="text-xs text-slate-400 mb-2">Click any marker or slope card to inspect SHAP risk drivers and road impact.</p>
-        <div id="ev-drivers" class="grid grid-cols-2 gap-2 text-xs"></div>
+      <div class="item">
+        <strong>Why Classified:</strong>
+        <p id="aiExplanation" class="small" style="margin-top:4px;">
+          Sustained high rainfall and elevated soil saturation on steep hillslope corridor.
+        </p>
       </div>
-    </main>
-
-    <!-- Right: Alerts & Offline Citizen Field Reports -->
-    <aside class="lg:col-span-3 bg-slate-900/80 border-l border-slate-800 p-3 flex flex-col gap-3 overflow-y-auto">
-      <div>
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-rose-400 mb-2">
-          Early Warnings (Human Oversight)
-        </h2>
-        <div id="alert-list" class="space-y-2 text-xs"></div>
+      <div class="item">
+        <strong>Vulnerable Villages & Road Status:</strong>
+        <p id="zoneImpact" class="small" style="margin-top:4px;"></p>
       </div>
+    </section>
 
-      <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2">
-        <h3 class="text-xs font-bold uppercase text-cyan-400">Offline Field Report</h3>
-        <input id="rep-obs" type="text" placeholder="e.g. Road crack / rockfall near culvert"
-               class="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs" />
-        <button onclick="submitReport()" class="w-full py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs">
-          Submit / Queue Report
-        </button>
-        <div id="queued-count" class="text-[11px] text-slate-400">Offline queue: 0 pending</div>
+    <!-- 2. SMART SENSOR MONITORING -->
+    <section class="card col-6" data-section="sensors">
+      <h2>
+        <span>2. Smart Sensor Monitoring</span>
+        <button onclick="fetchLiveWeather()">Sync Open-Meteo</button>
+      </h2>
+      <div class="grid-2">
+        <div class="metric"><div class="label">Rainfall Intensity</div><div class="val" id="sRain">84.5 mm</div></div>
+        <div class="metric"><div class="label">Soil Moisture</div><div class="val" id="sSoil">78%</div></div>
+        <div class="metric"><div class="label">Ground Tilt / Movement</div><div class="val" id="sTilt">3.8°</div></div>
+        <div class="metric"><div class="label">Temp / Humidity</div><div class="val" id="sWeather">19°C • 89%</div></div>
       </div>
-    </aside>
-  </div>
-
-  <script>
-    const API_BASE = "http://localhost:8000";
-    let simulatedOffline = false;
-    let selectedZoneId = "NER-ML-01";
-    let zonesCache = [];
-    const markers = {};
-
-    const map = L.map("map").setView([25.6, 92.2], 6);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors"
-    }).addTo(map);
-
-    function tierColor(tier) {
-      if (tier === "CRITICAL") return "#ef4444";
-      if (tier === "HIGH") return "#f97316";
-      if (tier === "MODERATE") return "#eab308";
-      return "#22c55e";
-    }
-
-    function updateSliderLabels() {
-      document.getElementById("val-rain").textContent = `${document.getElementById("sl-rain").value} mm`;
-      document.getElementById("val-sm").textContent = `${document.getElementById("sl-sm").value}%`;
-      document.getElementById("val-tilt").textContent = `${document.getElementById("sl-tilt").value}°`;
-      document.getElementById("sim-zone-label").textContent = selectedZoneId;
-    }
-
-    function selectZone(zoneId) {
-      selectedZoneId = zoneId;
-      updateSliderLabels();
-      const z = zonesCache.find(x => x.id === zoneId);
-      if (!z) return;
-      map.setView([z.lat, z.lon], 8);
-      document.getElementById("ev-title").textContent = `${z.name} (${z.state})`;
-      document.getElementById("ev-score").textContent = `DLHI: ${z.risk_score}/100 • ${z.tier}`;
-      document.getElementById("ev-meta").textContent =
-        `Road: ${z.road} | Status: ${z.road_status} | Sensor Health: ${z.sensor_health.status} | Confidence: ${Math.round(z.confidence * 100)}%`;
-
-      const driversEl = document.getElementById("ev-drivers");
-      driversEl.innerHTML = (z.top_drivers || []).map(d => {
-        const sign = d.impact >= 0 ? "+" : "";
-        const color = d.impact >= 0 ? "text-rose-300" : "text-emerald-300";
-        return `<div class="bg-slate-800/80 px-2.5 py-1.5 rounded flex justify-between">
-          <span>${d.label}</span>
-          <span class="font-mono ${color}">${sign}${d.impact}</span>
-        </div>`;
-      }).join("");
-    }
-
-    function renderAll(zones, alerts) {
-      zonesCache = zones.sort((a, b) => b.risk_score - a.risk_score);
-
-      document.getElementById("zone-list").innerHTML = zonesCache.map(z => {
-        const c = tierColor(z.tier);
-        const active = z.id === selectedZoneId ? "ring-1 ring-sky-400" : "";
-        return `<button onclick="selectZone('${z.id}')" class="w-full text-left p-2 rounded bg-slate-950 hover:bg-slate-800/80 border border-slate-800 ${active} flex items-center justify-between">
-          <div>
-            <div class="text-xs font-semibold">${z.name}</div>
-            <div class="text-[11px] text-slate-400">${z.state} • ${z.road_status}</div>
-          </div>
-          <span class="text-xs font-mono font-bold px-2 py-0.5 rounded" style="background:${c}22;color:${c};border:1px solid ${c}">
-            ${z.risk_score}
-          </span>
-        </button>`;
-      }).join("");
-
-      for (const z of zonesCache) {
-        const c = tierColor(z.tier);
-        if (!markers[z.id]) {
-          markers[z.id] = L.circleMarker([z.lat, z.lon], {
-            radius: 11, color: "#fff", weight: 1.5, fillColor: c, fillOpacity: 0.9
-          }).addTo(map).on("click", () => selectZone(z.id));
-        } else {
-          markers[z.id].setStyle({ fillColor: c });
-        }
-        markers[z.id].bindPopup(`<b>${z.name}</b><br/>Risk: ${z.risk_score}/100 (${z.tier})<br/>${z.road_status}`);
-      }
-
-      document.getElementById("alert-list").innerHTML = (alerts || []).map(a => `
-        <div class="p-2.5 rounded bg-slate-950 border border-slate-800 space-y-1.5">
-          <div class="flex justify-between items-center">
-            <span class="font-bold text-rose-400">${a.tier} (${a.risk_score}/100)</span>
-            <span class="text-[10px] text-slate-400">${a.verified_by_authority ? "VERIFIED" : "PENDING"}</span>
-          </div>
-          <p class="text-slate-200">${a.message_en}</p>
-          <p class="text-[11px] text-slate-400">${a.message_as}</p>
-          ${!a.verified_by_authority ? `
-            <button onclick="verifyAlert('${a.id}')" class="w-full py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[11px]">
-              Verify &amp; Dispatch Multilingual SMS
-            </button>` : `<div class="text-[11px] text-emerald-400">Dispatched via SMS &amp; Highway Signage</div>`}
-        </div>
-      `).join("") || `<div class="text-slate-500 text-xs">No active High/Critical alerts.</div>`;
-
-      if (zonesCache.some(z => z.id === selectedZoneId)) {
-        selectZone(selectedZoneId);
-      }
-    }
-
-    async function refreshState() {
-      if (simulatedOffline) return;
-      try {
-        const res = await fetch(`${API_BASE}/api/v1/zones`);
-        const data = await res.json();
-        renderAll(data.zones || [], data.alerts || []);
-      } catch (e) {}
-    }
-
-    async function runSimulation() {
-      const body = {
-        zone_id: selectedZoneId,
-        rain_24h_mm: parseFloat(document.getElementById("sl-rain").value),
-        soil_moisture_pct: parseFloat(document.getElementById("sl-sm").value),
-        inclinometer_tilt_deg: parseFloat(document.getElementById("sl-tilt").value),
-      };
-      await fetch(`${API_BASE}/api/v1/simulate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      await refreshState();
-    }
-
-    async function verifyAlert(alertId) {
-      await fetch(`${API_BASE}/api/v1/alerts/${alertId}/verify`, { method: "POST" });
-      await refreshState();
-    }
-
-    function getOfflineQueue() {
-      return JSON.parse(localStorage.getItem("ner_offline_reports") || "[]");
-    }
-
-    function setOfflineQueue(q) {
-      localStorage.setItem("ner_offline_reports", JSON.stringify(q));
-      document.getElementById("queued-count").textContent = `Offline queue: ${q.length} pending`;
-    }
-
-    async function flushOfflineQueue() {
-      if (simulatedOffline) return;
-      const q = getOfflineQueue();
-      if (!q.length) return;
-      for (const item of q) {
-        await fetch(`${API_BASE}/api/v1/reports`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(item),
-        });
-      }
-      setOfflineQueue([]);
-      await refreshState();
-    }
-
-    async function submitReport() {
-      const obs = document.getElementById("rep-obs").value.trim();
-      if (!obs) return;
-      const payload = {
-        zone_id: selectedZoneId,
-        reporter_name: "Field Officer",
-        observation: obs,
-        offline_queued_at: new Date().toISOString(),
-      };
-      document.getElementById("rep-obs").value = "";
-
-      if (simulatedOffline || !navigator.onLine) {
-        const q = getOfflineQueue();
-        q.push(payload);
-        setOfflineQueue(q);
-        return;
-      }
-      await fetch(`${API_BASE}/api/v1/reports`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      await refreshState();
-    }
-
-    function toggleOfflineMode() {
-      simulatedOffline = !simulatedOffline;
-      const badge = document.getElementById("net-badge");
-      if (simulatedOffline) {
-        badge.textContent = "Offline Mode • Local Buffer";
-        badge.className = "px-2.5 py-1 rounded bg-amber-950 text-amber-300 border border-amber-700";
-      } else {
-        badge.textContent = "Online • Live Sync";
-        badge.className = "px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-700";
-        flushOfflineQueue();
-      }
-    }
-
-    updateSliderLabels();
-    setOfflineQueue(getOfflineQueue());
-    refreshState();
-    setInterval(refreshState, 4000);
-  </script>
-
-<head>
-   <title>NER Landslide Early Warning & Control Room</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
-  <header class="border-b border-slate-800 bg-slate-900/90 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-lg font-bold text-white">North Eastern Region (NER) Landslide EWS</h1>
-        <p class="text-xs text-slate-400">8-State Risk Map · Smart Sensors · AI Risk Engine · Live Alerts · Citizen Reports · Control Room</p>
+      <div class="grid-2">
+        <input id="inRain" type="number" step="0.1" placeholder="Rainfall (mm)" value="95" />
+        <input id="inTilt" type="number" step="0.1" placeholder="Slope tilt (deg)" value="5.2" />
       </div>
-      <div class="flex items-center gap-2">
-        <label for="state-filter" class="text-xs text-slate-400">NER State:</label>
-        <select id="state-filter" onchange="refreshAll()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
-          <option value="ALL">All 8 NER States</option>
-          <option value="Arunachal Pradesh">Arunachal Pradesh</option>
-          <option value="Assam">Assam</option>
-          <option value="Manipur">Manipur</option>
-          <option value="Meghalaya">Meghalaya</option>
-          <option value="Mizoram">Mizoram</option>
-          <option value="Nagaland">Nagaland</option>
-          <option value="Sikkim">Sikkim</option>
-          <option value="Tripura">Tripura</option>
+      <button class="btn-accent" onclick="pushTelemetry()">Push Sensor Telemetry & Evaluate Risk</button>
+    </section>
+
+    <!-- 4. AUTOMATIC WARNING SYSTEM -->
+    <section class="card col-6" data-section="alerts">
+      <h2>
+        <span>4. Automatic Warning System</span>
+        <button class="btn-crit" onclick="triggerManualAlert()">Trigger Alert Now</button>
+      </h2>
+      <div class="grid-2">
+        <select id="alertRisk">
+          <option value="CRITICAL">CRITICAL</option>
+          <option value="HIGH">HIGH</option>
+          <option value="MODERATE">MODERATE</option>
         </select>
-        <button type="button" onclick="refreshAll()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">Sync Live</button>
+        <input id="alertMsg" type="text" placeholder="Custom warning or precautionary action..." />
       </div>
-    </div>
-  </header>
-
-  <main class="max-w-7xl mx-auto px-4 py-6 space-y-8">
-    <!-- 4. Automatic Warning Banner -->
-    <section id="alert-banner" class="hidden rounded-2xl border border-red-500/60 bg-red-950/60 p-4"></section>
-
-    <!-- 1. Live NER Risk Map + 3. AI Risk Prediction -->
-    <section class="grid gap-6 lg:grid-cols-3">
-      <div class="lg:col-span-2 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h2 class="text-base font-bold text-white">1. Live NER Risk Map (8 States, Corridors & Villages)</h2>
-            <p class="text-xs text-slate-400">Click any marker to inspect risk score, road connectivity, vulnerable villages, and AI explanation</p>
-          </div>
-          <div class="flex items-center gap-3 text-[11px]">
-            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></i>Critical</span>
-            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></i>High</span>
-            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-yellow-400 inline-block"></i>Moderate</span>
-            <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-green-500 inline-block"></i>Low</span>
-          </div>
-        </div>
-        <div id="ner-map" class="w-full h-96 rounded-xl border border-slate-800 z-10"></div>
-      </div>
-
-      <div class="rounded-2xl border border-slate-800 bg-slate-900 p-4 flex flex-col justify-between">
-        <div>
-          <h2 class="text-base font-bold text-white">3. AI Risk Prediction & Explanation</h2>
-          <p class="text-xs text-slate-400 mb-3">Real-time risk score, danger window, and factor breakdown</p>
-          <div id="ai-prediction-card" class="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2 text-xs"></div>
-        </div>
-        <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
-          <button type="button" onclick="simulateSelectedStorm()" class="flex-1 px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white">Simulate Critical Storm</button>
-          <button type="button" onclick="resetSelectedZone()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Reset</button>
-        </div>
+      <div class="list-box" id="alertsList">
+        <div class="small">No active alerts yet. Trigger an alert or simulate a storm.</div>
       </div>
     </section>
 
-    <!-- 2. Smart Sensor Monitoring -->
-    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div>
-          <h2 class="text-base font-bold text-white">2. Smart Sensor Monitoring (Rainfall, Moisture, Movement, Temp & Humidity)</h2>
-          <p class="text-xs text-slate-400">Adjust simulated sensor readings for any zone and push live updates to the AI engine</p>
+    <!-- 5. CITIZEN REPORTING -->
+    <section class="card col-6" data-section="reports">
+      <h2><span>5. Citizen Reporting (Photos, Location & Verification)</span></h2>
+      <form id="reportForm" onsubmit="submitCitizenReport(event)" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="grid-2">
+          <input id="repName" type="text" placeholder="Reporter name" value="Field Volunteer" required />
+          <input id="repLocation" type="text" placeholder="Village / Road / Landmark" value="Sohra NH-206 Slope" required />
         </div>
-      </div>
-      <div id="zones-grid" class="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-5"></div>
-
-      <form id="sensor-form" onsubmit="submitSensorUpdate(event)" class="grid gap-3 md:grid-cols-6 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs">
-        <div>
-          <label class="block text-slate-400 mb-1">Zone</label>
-          <select id="s-zone" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5"></select>
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Rainfall (mm/hr)</label>
-          <input id="s-rain" type="number" step="0.5" value="78" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Soil Moisture (%)</label>
-          <input id="s-moist" type="number" step="0.5" value="84" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Movement (mm)</label>
-          <input id="s-move" type="number" step="0.1" value="13.5" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5" required />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Temp (°C) / Hum (%)</label>
-          <div class="flex gap-1">
-            <input id="s-temp" type="number" step="0.5" value="17" class="w-1/2 bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5" required />
-            <input id="s-hum" type="number" step="1" value="92" class="w-1/2 bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5" required />
-          </div>
-        </div>
-        <div class="flex items-end">
-          <button type="submit" class="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Update Sensors</button>
-        </div>
+        <textarea id="repDesc" rows="2" placeholder="Describe road blockages, cracks, or visible slope changes..." required></textarea>
+        <input id="repPhoto" type="file" accept="image/*" />
+        <button class="btn-accent" type="submit">Submit Citizen Report</button>
       </form>
-    </section>
-
-    <!-- 4. Automatic Warning System: Active Alerts, Precautions & History -->
-    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div>
-          <h2 class="text-base font-bold text-white">4. Automatic Warning System & Alert History</h2>
-          <p class="text-xs text-slate-400">Affected locations, recommended precautions, dispatch actions, and full alert log</p>
-        </div>
-        <button type="button" onclick="triggerManualAlert()" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white">Generate Alert for Selected Zone</button>
-      </div>
-      <div class="grid gap-5 lg:grid-cols-2">
-        <div class="space-y-3">
-          <h3 class="text-sm font-semibold text-red-300">Active Warnings & Precautions</h3>
-          <div id="active-alerts-box" class="space-y-2.5"></div>
-          <div id="precautions-box" class="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs"></div>
-        </div>
-        <div>
-          <h3 class="text-sm font-semibold text-sky-300 mb-2">Alert History Log</h3>
-          <div id="alert-history-box" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
-        </div>
+      <div class="list-box" id="reportsList">
+        <div class="small">No citizen reports submitted yet.</div>
       </div>
     </section>
 
-    <!-- 5. Citizen Reporting + Admin Verification -->
-    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-      <h2 class="text-base font-bold text-white mb-1">5. Citizen Reporting & Admin Verification</h2>
-      <p class="text-xs text-slate-400 mb-4">Submit photo evidence, GPS/map coordinates, road blockages, or slope cracks—and verify in the admin queue</p>
-      <div class="grid gap-6 lg:grid-cols-2">
-        <form id="citizen-report-form" onsubmit="submitCitizenReport(event)" class="space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs">
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label class="block text-slate-400 mb-1">Reporter Name</label>
-              <input id="r-name" type="text" placeholder="e.g. Tenzing Dorjee" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
-            </div>
-            <div>
-              <label class="block text-slate-400 mb-1">Zone</label>
-              <select id="r-zone" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5"></select>
-            </div>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label class="block text-slate-400 mb-1">Issue Type</label>
-              <select id="r-type" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
-                <option value="road_blockage">Road Blockage</option>
-                <option value="slope_crack">Visible Slope Crack / Bulge</option>
-                <option value="mudflow">Mudflow / Debris Runout</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-slate-400 mb-1">Road Impact</label>
-              <select id="r-road" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
-                <option value="Full Road Blocked">Full Road Blocked</option>
-                <option value="Partial Lane Closure">Partial Lane Closure</option>
-                <option value="Village Approach Cut Off">Village Approach Cut Off</option>
-              </select>
-            </div>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-3 items-end">
-            <div>
-              <label class="block text-slate-400 mb-1">Latitude</label>
-              <input id="r-lat" type="number" step="0.0001" value="25.2702" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
-            </div>
-            <div>
-              <label class="block text-slate-400 mb-1">Longitude</label>
-              <input id="r-lon" type="number" step="0.0001" value="91.7323" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required />
-            </div>
-            <button type="button" onclick="useDeviceLocation()" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-medium">Use My GPS</button>
-          </div>
-          <div>
-            <label class="block text-slate-400 mb-1">Observation Details</label>
-            <textarea id="r-desc" rows="2" placeholder="Describe slope crack width, fallen boulders, or blocked highway..." class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" required></textarea>
-          </div>
-          <div>
-            <label class="block text-slate-400 mb-1">Upload Photograph</label>
-            <input id="r-photo" type="file" accept="image/*" class="w-full text-slate-300 file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-slate-800 file:text-white" />
-          </div>
-          <button type="submit" class="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 font-semibold text-white">Submit Field Report</button>
-        </form>
-
-        <div id="reports-feed" class="space-y-2.5 max-h-[28rem] overflow-y-auto pr-1"></div>
+    <!-- 6. DISASTER MANAGEMENT CONTROL ROOM -->
+    <section class="card col-6" data-section="control">
+      <h2><span>6. Disaster Management Control Room</span></h2>
+      <div class="grid-2">
+        <div class="metric"><div class="label">Critical / High Zones</div><div class="val" id="crHighCount">0</div></div>
+        <div class="metric"><div class="label">Active / Dispatched Alerts</div><div class="val" id="crAlertCount">0</div></div>
       </div>
-    </section>
-
-    <!-- 6. Disaster Management Control Room -->
-    <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-5">
-      <div>
-        <h2 class="text-base font-bold text-white">6. Disaster Management Control Room</h2>
-        <p class="text-xs text-slate-400">District-wise risk statistics, emergency response priority, road connectivity, and historical incidents</p>
-      </div>
-      <div class="grid gap-5 lg:grid-cols-2">
-        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
-          <h3 class="text-sm font-semibold text-amber-300 mb-2">District-Wise Risk Statistics</h3>
-          <div id="cr-districts" class="space-y-2 text-xs"></div>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
-          <h3 class="text-sm font-semibold text-red-300 mb-2">Emergency Response Priority Queue</h3>
-          <div id="cr-priority" class="space-y-2 text-xs"></div>
-        </div>
-      </div>
-      <div class="grid gap-5 lg:grid-cols-2">
-        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
-          <h3 class="text-sm font-semibold text-emerald-300 mb-2">Road Connectivity Status</h3>
-          <div id="cr-roads" class="space-y-1.5 text-xs"></div>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950 p-4">
-          <h3 class="text-sm font-semibold text-sky-300 mb-2">Historical Incident Records</h3>
-          <div id="cr-incidents" class="space-y-2 text-xs"></div>
-        </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Zone</th>
+              <th>State / District</th>
+              <th>Risk</th>
+              <th>Road & Priority</th>
+            </tr>
+          </thead>
+          <tbody id="controlTableBody"></tbody>
+        </table>
       </div>
     </section>
   </main>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
+    const FALLBACK_ZONES = [
+      { zone_id: "NER-ML-01", name: "East Khasi Hills Escarpment", district: "East Khasi Hills", state: "Meghalaya", lat: 25.5788, lon: 91.8933, risk_level: "HIGH", rainfall_mm: 84.5, soil_moisture: 0.78, road: "NH-206 (Caution)", villages: "Sohra, Laitlyngkot" },
+      { zone_id: "NER-SK-01", name: "Gangtok Slope Sector", district: "Gangtok", state: "Sikkim", lat: 27.3389, lon: 88.6065, risk_level: "MODERATE", rainfall_mm: 52.0, soil_moisture: 0.64, road: "NH-10 (Open)", villages: "Tadong, Ranipool" },
+      { zone_id: "NER-AS-01", name: "Haflong Hill Corridor", district: "Dima Hasao", state: "Assam", lat: 25.1700, lon: 93.0175, risk_level: "MODERATE", rainfall_mm: 46.2, soil_moisture: 0.61, road: "NH-27 / Hill Route", villages: "Haflong Town, Maibang" },
+      { zone_id: "NER-AR-01", name: "Tawang Mountain Pass", district: "Tawang", state: "Arunachal Pradesh", lat: 27.5861, lon: 91.8594, risk_level: "LOW", rainfall_mm: 28.4, soil_moisture: 0.52, road: "NH-13 (Clear)", villages: "Bomdila Approach, Jang" },
+      { zone_id: "NER-NL-01", name: "Kohima Ridge Sector", district: "Kohima", state: "Nagaland", lat: 25.6751, lon: 94.1086, risk_level: "HIGH", rainfall_mm: 76.0, soil_moisture: 0.74, road: "NH-2 (Watch)", villages: "Jotsoma, Zubza" },
+      { zone_id: "NER-MN-01", name: "Senapati Highway Slope", district: "Senapati", state: "Manipur", lat: 25.2700, lon: 94.0200, risk_level: "MODERATE", rainfall_mm: 49.5, soil_moisture: 0.63, road: "NH-2 (Watch)", villages: "Maram, Karong" },
+      { zone_id: "NER-MZ-01", name: "Aizawl Western Escarpment", district: "Aizawl", state: "Mizoram", lat: 23.7271, lon: 92.7176, risk_level: "HIGH", rainfall_mm: 81.0, soil_moisture: 0.76, road: "NH-54 (Caution)", villages: "Chanmari, Dawrpui" },
+      { zone_id: "NER-TR-01", name: "Jampui Hills Sector", district: "North Tripura", state: "Tripura", lat: 23.9600, lon: 92.2700, risk_level: "LOW", rainfall_mm: 31.0, soil_moisture: 0.55, road: "SH-45 (Open)", villages: "Vanghmun, Phuldungsei" }
+    ];
+
+    let zones = [...FALLBACK_ZONES];
+    let alerts = [];
+    let reports = [];
+    let selectedZoneId = FALLBACK_ZONES[0].zone_id;
     let map, markersLayer;
-    let zonesCache = [];
-    let selectedZoneId = "NER-ML-01";
 
     function initMap() {
-      map = L.map("ner-map").setView([25.4, 92.2], 6);
+      map = L.map("map").setView([25.6, 92.2], 6);
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 18,
-        attribution: "&copy; OpenStreetMap contributors",
+        attribution: "&copy; OpenStreetMap contributors"
       }).addTo(map);
       markersLayer = L.layerGroup().addTo(map);
-
-      map.on("click", (e) => {
-        document.getElementById("r-lat").value = e.latlng.lat.toFixed(4);
-        document.getElementById("r-lon").value = e.latlng.lng.toFixed(4);
-      });
     }
 
-    function renderMapAndAI(zones) {
-      markersLayer.clearLayers();
-      zones.forEach((z) => {
-        const marker = L.circleMarker([z.lat, z.lon], {
-          radius: z.risk_tier === "CRITICAL" ? 11 : 8,
-          color: "#ffffff",
-          weight: 1.5,
-          fillColor: z.risk_color,
-          fillOpacity: 0.9,
-        }).addTo(markersLayer);
+    function riskColor(level) {
+      const u = (level || "LOW").toUpperCase();
+      if (u === "CRITICAL") return "#ef4444";
+      if (u === "HIGH") return "#f97316";
+      if (u === "MODERATE") return "#eab308";
+      return "#22c55e";
+    }
 
-        marker.bindPopup(`
-          <div style="color:#0f172a;font-size:12px;">
-            <strong>${z.location}</strong> (${z.state})<br/>
-            Risk: <strong>${z.risk_tier} (${z.risk_score}/100)</strong><br/>
-            Road: ${z.road} (<em>${z.road_status}</em>)<br/>
-            Villages: ${z.villages.join(", ")}
-          </div>
-        `);
+    function getFilteredZones() {
+      const st = document.getElementById("stateFilter").value;
+      if (!st) return zones;
+      return zones.filter(z => z.state === st);
+    }
+
+    function renderAll() {
+      const filtered = getFilteredZones();
+      const sel = document.getElementById("zoneSelect");
+      sel.innerHTML = filtered.map(z => `<option value="${z.zone_id}">${z.zone_id} — ${z.name} (${z.state})</option>`).join("");
+      if (!filtered.some(z => z.zone_id === selectedZoneId) && filtered.length) {
+        selectedZoneId = filtered[0].zone_id;
+      }
+      sel.value = selectedZoneId;
+
+      markersLayer.clearLayers();
+      filtered.forEach(z => {
+        const marker = L.circleMarker([z.lat, z.lon], {
+          radius: z.risk_level === "CRITICAL" ? 12 : 9,
+          color: "#0f172a",
+          weight: 2,
+          fillColor: riskColor(z.risk_level),
+          fillOpacity: 0.9
+        }).addTo(markersLayer);
+        marker.bindPopup(`<strong>${z.name}</strong><br>${z.district}, ${z.state}<br>Risk: <b>${z.risk_level}</b> • Rain: ${z.rainfall_mm} mm`);
         marker.on("click", () => {
           selectedZoneId = z.zone_id;
-          renderAIPrediction(z);
+          renderAll();
         });
       });
 
-      const activeZone = zones.find((z) => z.zone_id === selectedZoneId) || zones[0];
-      if (activeZone) {
-        selectedZoneId = activeZone.zone_id;
-        renderAIPrediction(activeZone);
+      const active = zones.find(z => z.zone_id === selectedZoneId) || filtered[0] || zones[0];
+      if (active) {
+        map.setView([active.lat, active.lon], 7);
+        const rain = Number(active.rainfall_mm || 40);
+        const soil = Number(active.soil_moisture || 0.6);
+        const score = Math.min(99, Math.round(rain * 0.65 + soil * 30 + (active.risk_level === "CRITICAL" ? 15 : 0)));
+        const pill = document.getElementById("aiRiskPill");
+        pill.textContent = active.risk_level;
+        pill.className = `risk-pill pill-${active.risk_level}`;
+        document.getElementById("aiScore").textContent = `${score} / 100`;
+        document.getElementById("aiWindow").textContent = active.risk_level === "CRITICAL" ? "Next 0–6 hrs (Urgent)" : "Next 12–24 hrs";
+        document.getElementById("aiExplanation").textContent =
+          `Zone ${active.zone_id} (${active.district}, ${active.state}) shows ${rain} mm rainfall and ${(soil * 100).toFixed(0)}% soil moisture, driving ${active.risk_level} slope instability risk.`;
+        document.getElementById("zoneImpact").textContent =
+          `Road: ${active.road || "Mountain Corridor"} • Villages: ${active.villages || active.district}`;
+
+        document.getElementById("sRain").textContent = `${rain} mm`;
+        document.getElementById("sSoil").textContent = `${(soil * 100).toFixed(0)}%`;
+        document.getElementById("sTilt").textContent = active.risk_level === "CRITICAL" ? "8.6°" : active.risk_level === "HIGH" ? "4.8°" : "1.9°";
       }
+
+      const alertsBox = document.getElementById("alertsList");
+      alertsBox.innerHTML = alerts.length
+        ? alerts.map(a => `
+            <div class="item">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>${a.zone_id} • <span class="risk-pill pill-${a.risk_level}">${a.risk_level}</span></strong>
+                <button onclick="verifyAlert('${a.alert_id}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button>
+              </div>
+              <div class="small" style="margin-top:4px;">${a.message}</div>
+            </div>`).join("")
+        : `<div class="small">No active alerts yet. Trigger an alert or simulate a storm.</div>`;
+
+      const repBox = document.getElementById("reportsList");
+      repBox.innerHTML = reports.length
+        ? reports.map(r => `
+            <div class="item">
+              <strong>${r.zone_id} — ${r.reporter_name}</strong> <span class="small">(${r.location || "Field"})</span>
+              <p class="small" style="margin-top:4px;">${r.description}</p>
+              ${r.photo_url ? `<img src="${r.photo_url}" alt="Report photo" style="max-height:110px;border-radius:6px;margin-top:6px;" />` : ""}
+            </div>`).join("")
+        : `<div class="small">No citizen reports submitted yet.</div>`;
+
+      const highCount = filtered.filter(z => ["HIGH", "CRITICAL"].includes((z.risk_level || "").toUpperCase())).length;
+      document.getElementById("crHighCount").textContent = highCount;
+      document.getElementById("crAlertCount").textContent = alerts.length;
+      document.getElementById("controlTableBody").innerHTML = filtered.map(z => `
+        <tr>
+          <td><strong>${z.zone_id}</strong></td>
+          <td>${z.district}, ${z.state}</td>
+          <td><span class="risk-pill pill-${z.risk_level}">${z.risk_level}</span></td>
+          <td class="small">${z.road || "Monitor"} (${z.risk_level === "CRITICAL" ? "P1 Immediate" : z.risk_level === "HIGH" ? "P2 Standby" : "P3 Routine"})</td>
+        </tr>`).join("");
     }
 
-    function renderAIPrediction(z) {
-      document.getElementById("ai-prediction-card").innerHTML = `
-        <div class="flex items-center justify-between">
-          <span class="font-bold text-sm text-white">${z.zone_id} · ${z.state}</span>
-          <span class="px-2 py-0.5 rounded font-bold text-slate-950" style="background:${z.risk_color}">${z.risk_tier}</span>
-        </div>
-        <div class="text-slate-300">${z.location} (${z.district})</div>
-        <div class="text-lg font-bold text-white">AI Risk Score: ${z.risk_score} / 100</div>
-        <div class="text-amber-300"><strong>Danger Window:</strong> ${z.danger_window}</div>
-        <div class="text-slate-300"><strong>Why High/Current Risk:</strong> ${z.explanation}</div>
-        <div class="text-slate-400"><strong>Road:</strong> ${z.road} (${z.road_status})</div>
-        <div class="text-slate-400"><strong>Vulnerable Villages:</strong> ${z.villages.join(", ")}</div>
-      `;
-    }
-
-    function renderZonesAndSelectors(zones) {
-      const zoneSelects = [document.getElementById("s-zone"), document.getElementById("r-zone")];
-      zoneSelects.forEach((sel) => {
-        const prev = sel.value;
-        sel.innerHTML = zones.map((z) => `<option value="${z.zone_id}">${z.zone_id} — ${z.state} (${z.location})</option>`).join("");
-        if (prev && zones.some((z) => z.zone_id === prev)) sel.value = prev;
-      });
-
-      document.getElementById("zones-grid").innerHTML = zones.map((z) => `
-        <div onclick="selectZone('${z.zone_id}')" class="cursor-pointer rounded-xl border ${z.zone_id === selectedZoneId ? "border-sky-400" : "border-slate-800"} bg-slate-950 p-3.5 text-xs space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-white">${z.state}</span>
-            <span class="px-2 py-0.5 rounded font-bold text-slate-950" style="background:${z.risk_color}">${z.risk_tier} · ${z.risk_score}</span>
-          </div>
-          <div class="text-slate-400">${z.location}</div>
-          <div class="grid grid-cols-2 gap-1 pt-1 text-slate-300">
-            <div>Rain: <b>${z.rainfall_mm} mm/h</b></div>
-            <div>Moisture: <b>${z.soil_moisture_pct}%</b></div>
-            <div>Movement: <b>${z.ground_movement_mm} mm</b></div>
-            <div>Temp/Hum: <b>${z.temperature_c}°C / ${z.humidity_pct}%</b></div>
-          </div>
-        </div>
-      `).join("");
-    }
-
-    function selectZone(zoneId) {
-      selectedZoneId = zoneId;
-      document.getElementById("s-zone").value = zoneId;
-      document.getElementById("r-zone").value = zoneId;
-      const z = zonesCache.find((item) => item.zone_id === zoneId);
-      if (z) {
-        renderAIPrediction(z);
-        map.setView([z.lat, z.lon], 8);
+    async function loadBackendState() {
+      try {
+        const [zRes, aRes, rRes] = await Promise.all([
+          fetch("/api/v1/zones"),
+          fetch("/api/v1/alerts"),
+          fetch("/api/v1/reports")
+          ]);
+        if (zRes.ok) {
+          const apiZones = await zRes.json();
+          if (Array.isArray(apiZones) && apiZones.length) {
+            zones = apiZones.map(az => {
+              const meta = FALLBACK_ZONES.find(f => f.zone_id === az.zone_id) || {};
+              return { ...meta, ...az };
+            });
+          }
+        }
+        if (aRes.ok) {
+          const apiAlerts = await aRes.json();
+          if (Array.isArray(apiAlerts)) alerts = apiAlerts;
+        }
+        if (rRes.ok) {
+          const apiReports = await rRes.json();
+          if (Array.isArray(apiReports)) reports = apiReports;
+        }
+        document.getElementById("statusBadge").textContent = "Online • Live Sync";
+      } catch (_) {
+        document.getElementById("statusBadge").textContent = "Offline Fallback • Local Preview";
       }
-      renderZonesAndSelectors(zonesCache);
+      renderAll();
     }
 
-    async function submitSensorUpdate(e) {
-      e.preventDefault();
-      const body = {
-        zone_id: document.getElementById("s-zone").value,
-        rainfall_mm: parseFloat(document.getElementById("s-rain").value),
-        soil_moisture_pct: parseFloat(document.getElementById("s-moist").value),
-        ground_movement_mm: parseFloat(document.getElementById("s-move").value),
-        temperature_c: parseFloat(document.getElementById("s-temp").value),
-        humidity_pct: parseFloat(document.getElementById("s-hum").value),
-        simulate_storm: false,
-        trigger_alert: true,
-      };
-      await fetch("/api/v1/sensors/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      await refreshAll();
+    function selectZone(id) {
+      selectedZoneId = id;
+      renderAll();
     }
 
-    async function simulateSelectedStorm() {
-      const z = zonesCache.find((x) => x.zone_id === selectedZoneId) || zonesCache[0];
-      if (!z) return;
-      await fetch("/api/v1/sensors/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          zone_id: z.zone_id,
-          rainfall_mm: 95,
-          soil_moisture_pct: 90,
-          ground_movement_mm: 16,
-          temperature_c: z.temperature_c,
-          humidity_pct: 95,
-          simulate_storm: true,
-          trigger_alert: true,
-        }),
+    function applyFilters() {
+      renderAll();
+    }
+
+    function switchTab(tab, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.querySelectorAll("section[data-section]").forEach(sec => {
+        if (tab === "all" || sec.dataset.section === tab) {
+          sec.classList.remove("hidden");
+        } else {
+          sec.classList.add("hidden");
+        }
       });
-      await refreshAll();
+      if (map) setTimeout(() => map.invalidateSize(), 120);
+    }
+
+    async function simulateStorm() {
+      try {
+        await fetch("/api/v1/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ zone_id: selectedZoneId, rainfall_multiplier: 1.8, risk_level: "CRITICAL" })
+        });
+      } catch (_) {}
+      await loadBackendState();
     }
 
     async function resetSelectedZone() {
-      await fetch(`/api/v1/zones/${encodeURIComponent(selectedZoneId)}/reset`, { method: "POST" });
-      await refreshAll();
+      try {
+        await fetch(`/api/v1/zones/${encodeURIComponent(selectedZoneId)}/reset`, { method: "POST" });
+      } catch (_) {}
+      await loadBackendState();
     }
 
     async function triggerManualAlert() {
-      await fetch(`/api/v1/alerts/generate?zone_id=${encodeURIComponent(selectedZoneId)}`, { method: "POST" });
-      await refreshAll();
+      const risk = document.getElementById("alertRisk").value;
+      const msg = document.getElementById("alertMsg").value;
+      const params = new URLSearchParams({ zone_id: selectedZoneId, risk_level: risk });
+      if (msg.trim()) params.set("message", msg.trim());
+      try {
+        await fetch(`/api/v1/alerts/trigger?${params.toString()}`, { method: "POST" });
+        document.getElementById("alertMsg").value = "";
+      } catch (_) {}
+      await loadBackendState();
     }
 
-    async function runAlertAction(alertId, action) {
-      await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/action`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+    async function verifyAlert(alertId) {
+      try {
+        await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST" });
+      } catch (_) {}
+      await loadBackendState();
+    }
+
+    async function pushTelemetry() {
+      const rain = parseFloat(document.getElementById("inRain").value) || 0;
+      const tilt = parseFloat(document.getElementById("inTilt").value) || 0;
+      try {
+        await fetch("/api/v1/telemetry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ zone_id: selectedZoneId, rainfall_mm: rain, soil_moisture: 0.82, tilt_deg: tilt })
+        });
+      } catch (_) {}
+      await loadBackendState();
+    }
+
+    async function fetchLiveWeather() {
+      const z = zones.find(item => item.zone_id === selectedZoneId) || zones[0];
+      try {
+        const res = await fetch(`/api/v1/weather?latitude=${z.lat}&longitude=${z.lon}`);
+        if (res.ok) {
+          const data = await res.json();
+          const cur = data.current || {};
+          document.getElementById("sWeather").textContent =
+            `${cur.temperature_2m ?? "—"}°C • Rain ${cur.precipitation ?? 0} mm`;
+        }
+      } catch (_) {}
+    }
+
+    async function submitCitizenReport(e) {
+      e.preventDefault();
+      const name = document.getElementById("repName").value;
+      const loc = document.getElementById("repLocation").value;
+      const desc = document.getElementById("repDesc").value;
+      const fileInput = document.getElementById("repPhoto");
+      const previewUrl = fileInput.files && fileInput.files[0] ? URL.createObjectURL(fileInput.files[0]) : null;
+
+      const formData = new FormData();
+      formData.append("zone_id", selectedZoneId);
+      formData.append("reporter_name", name);
+      formData.append("description", `[${loc}] ${desc}`);
+      if (fileInput.files && fileInput.files[0]) {
+        formData.append("photo", fileInput.files[0]);
+      }
+
+      try {
+        await fetch("/api/v1/reports", { method: "POST", body: formData });
+      } catch (_) {}
+
+      reports.unshift({
+        zone_id: selectedZoneId,
+        reporter_name: name,
+        location: loc,
+        description: desc,
+        photo_url: previewUrl
       });
-      await refreshAll();
+      document.getElementById("repDesc").value = "";
+      fileInput.value = "";
+      renderAll();
     }
-  
 
+    initMap();
+    loadBackendState();
+  </script>
+</body>
+</html>
