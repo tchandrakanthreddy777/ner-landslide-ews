@@ -3,14 +3,8 @@ import time
 import httpx
 
 API_URL = "http://localhost:8000/api/v1/telemetry"
-ZONE_IDS = [
-    "NER-ML-01",
-    "NER-SK-02",
-    "NER-AS-03",
-    "NER-AR-04",
-    "NER-NL-05",
-    "NER-MZ-06",
-]
+# Keep simulator IDs in sync with the backend/dashboard's supported zones.
+ZONE_IDS = ["NER-ML-01", "NER-SK-01", "NER-AS-01", "NER-AR-01"]
 
 def run_loop(interval_sec: float = 4.0):
     tick = 0
@@ -30,6 +24,7 @@ def run_loop(interval_sec: float = 4.0):
                     "soil_moisture_delta_3h": 22.0,
                     "inclinometer_tilt_deg": 0.1,
                     "pore_pressure_kpa": 14.0,
+                    "is_test": True,
                 }
             else:
                 rain_24 = round(random.uniform(10, 145), 1)
@@ -44,6 +39,7 @@ def run_loop(interval_sec: float = 4.0):
                     "soil_moisture_delta_3h": round(random.uniform(-0.5, 5.5), 1),
                     "inclinometer_tilt_deg": tilt,
                     "pore_pressure_kpa": round(10.0 + 0.22 * sm, 1),
+                    "is_test": True,
                 }
 
             try:
