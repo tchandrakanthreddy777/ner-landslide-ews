@@ -223,6 +223,8 @@
         </select>
         <input id="alertMsg" type="text" placeholder="Custom warning or precautionary action..." />
       </div>
+      <input id="alertControlToken" type="password" autocomplete="off" placeholder="Control room token for alert actions" aria-label="Control room token" />
+      <p class="small">Test alerts are clearly labeled and can never be verified or dispatched. Enter the server's ALERT_CONTROL_TOKEN for control-room actions.</p>
       <div class="list-box" id="alertsList">
         <div class="small">No active alerts yet. Trigger an alert or simulate a storm.</div>
       </div>
@@ -286,6 +288,7 @@
     let reports = [];
     let selectedZoneId = FALLBACK_ZONES[0].zone_id;
     let map, markersLayer;
+    document.getElementById("alertControlToken").value = sessionStorage.getItem("nerAlertControlToken") || "";
 
     function initMap() {
       map = L.map("map").setView([25.6, 92.2], 6);
@@ -361,9 +364,10 @@
             <div class="item">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${a.zone_id} • <span class="risk-pill pill-${a.risk_level}">${a.risk_level}</span></strong>
-                <button onclick="verifyAlert('${a.alert_id}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button>
+                ${a.is_test ? `<span class="risk-pill pill-MODERATE">TEST ONLY</span>` : `<span><button onclick="verifyAlert('${a.alert_id}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button> <button onclick="resolveAlert('${a.alert_id}')">Resolve</button></span>`}
               </div>
               <div class="small" style="margin-top:4px;">${a.message}</div>
+              <div class="small">${a.district || ""}, ${a.state || ""} · ${a.created_at ? new Date(a.created_at).toLocaleString() : "Time unavailable"} · ${a.status}</div>
             </div>`).join("")
         : `<div class="small">No active alerts yet. Trigger an alert or simulate a storm.</div>`;
 
@@ -466,17 +470,41 @@
       const params = new URLSearchParams({ zone_id: selectedZoneId, risk_level: risk });
       if (msg.trim()) params.set("message", msg.trim());
       try {
-        await fetch(`/api/v1/alerts/trigger?${params.toString()}`, { method: "POST" });
+        const response = await fetch(`/api/v1/alerts/trigger?${params.toString()}`, { method: "POST", headers: controlHeaders() });
+        if (!response.ok) throw new Error((await response.json()).detail || `HTTP ${response.status}`);
         document.getElementById("alertMsg").value = "";
-      } catch (_) {}
+      } catch (error) { alert(`Alert creation failed: ${error.message}`); }
       await loadBackendState();
     }
 
     async function verifyAlert(alertId) {
       try {
-        await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST" });
-      } catch (_) {}
+        const response = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST", headers: controlHeaders() });
+        if (!response.ok) throw new Error((await response.json()).detail || `HTTP ${response.status}`);
+      } catch (error) { alert(`Alert action failed: ${error.message}`); }
       await loadBackendState();
+    }
+
+    async function resolveAlert(alertId) {
+      try {
+        const response = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/action`, {
+          method: "POST",
+          headers: { ...controlHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "RESOLVE" })
+        });
+        if (!response.ok) throw new Error((await response.json()).detail || `HTTP ${response.status}`);
+      } catch (error) { alert(`Resolve failed: ${error.message}`); }
+      await loadBackendState();
+    }
+
+    function controlHeaders() {
+      const token = document.getElementById("alertControlToken").value.trim();
+      if (token) {
+        sessionStorage.setItem("nerAlertControlToken", token);
+        const sirenToken = document.getElementById("ner-siren-token");
+        if (sirenToken) sirenToken.value = token;
+      }
+      return { "X-Alert-Control-Token": token };
     }
 
     async function pushTelemetry() {

@@ -30,18 +30,73 @@
       #ner-siren-panel button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
       #ner-siren-panel .siren-enable{background:#075985;border-color:#0ea5e9}
       #ner-siren-panel .siren-stop{background:#991b1b;border-color:#ef4444}
+      #ner-siren-panel .siren-token{width:100%;margin:0 0 8px}
+      #ner-emergency-popup{position:fixed;inset:0;z-index:2999;display:grid;place-items:center;background:#3b0000d9;padding:18px;font:16px system-ui,sans-serif;color:#fff}
+      #ner-emergency-popup[hidden]{display:none}
+      #ner-emergency-popup .popup-card{width:min(720px,100%);padding:28px;border:4px solid #fff;border-radius:18px;background:#b91c1c;box-shadow:0 0 60px #ef4444aa;text-align:center;animation:ner-siren-border 1s infinite}
+      #ner-emergency-popup h2{font-size:clamp(28px,6vw,54px);line-height:1.05;margin:0 0 14px}
+      #ner-emergency-popup p{margin:8px 0;font-size:clamp(16px,2.6vw,22px)}
+      #ner-emergency-popup button{margin-top:18px;padding:10px 18px;border:0;border-radius:8px;background:#fff;color:#7f1d1d;font-weight:800;cursor:pointer}
       @keyframes ner-siren-flash{to{opacity:.25}}
       @keyframes ner-siren-border{50%{box-shadow:0 0 22px #ef444455}}
       @media(prefers-reduced-motion:reduce){#ner-siren-panel.is-alarming,#ner-siren-panel .siren-light{animation:none}}
     </style>
     <div class="siren-title"><span class="siren-light"></span><span id="ner-siren-title">Emergency audio: disabled</span></div>
     <div class="siren-detail" id="ner-siren-detail">Enable sound once in this browser to hear a siren for new verified-by-system CRITICAL alerts. Test mode never creates a real emergency.</div>
+    <input class="siren-token" id="ner-siren-token" type="password" autocomplete="off" placeholder="Control room token (required for actions)" aria-label="Control room token" />
     <div class="siren-actions">
       <button type="button" class="siren-enable" id="ner-siren-enable">Enable sound</button>
       <button type="button" id="ner-siren-test">Test siren</button>
       <button type="button" class="siren-stop" id="ner-siren-stop">Stop / silence</button>
     </div>`;
   document.body.appendChild(panel);
+
+  const emergencyPopup = document.createElement("div");
+  emergencyPopup.id = "ner-emergency-popup";
+  emergencyPopup.hidden = true;
+  emergencyPopup.setAttribute("role", "alertdialog");
+  emergencyPopup.setAttribute("aria-modal", "true");
+  emergencyPopup.innerHTML = `<div class="popup-card"><h2>LANDSLIDE EMERGENCY WARNING</h2><p id="ner-popup-location"></p><p id="ner-popup-message"></p><button type="button" id="ner-popup-close">Acknowledge popup</button></div>`;
+  document.body.appendChild(emergencyPopup);
+  const tokenInput = panel.querySelector("#ner-siren-token");
+  tokenInput.value = sessionStorage.getItem("nerAlertControlToken") || "";
+
+  function controlToken() {
+    const token = tokenInput.value.trim();
+    if (token) {
+      sessionStorage.setItem("nerAlertControlToken", token);
+      const dashboardToken = document.getElementById("alertControlToken");
+      if (dashboardToken) dashboardToken.value = token;
+    }
+    return token;
+  }
+
+  async function authorizedAction(alert, action) {
+    const token = controlToken();
+    if (!token) throw new Error("Enter the control room token first.");
+    const response = await fetch(`${API}/${encodeURIComponent(alert.alert_id)}/action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Alert-Control-Token": token },
+      body: JSON.stringify({ action })
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+    return body;
+  }
+
+  function showEmergency(alert) {
+    const villages = Array.isArray(alert.affected_locations) ? alert.affected_locations.join(", ") : "";
+    const location = [alert.zone_name || alert.zone_id, villages ? `Affected villages/locations: ${villages}` : "", alert.district, alert.state, `${alert.lat}, ${alert.lon}`].filter(Boolean).join(" • ");
+    emergencyPopup.querySelector("#ner-popup-location").textContent = `Affected location: ${location}`;
+    emergencyPopup.querySelector("#ner-popup-message").textContent = alert.message || "Move away from unstable slopes and follow official local instructions.";
+    emergencyPopup.hidden = false;
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const speech = new SpeechSynthesisUtterance(`Emergency landslide warning. ${location}. ${alert.message || "Move away from unstable slopes and follow official local instructions."}`);
+      speech.rate = 0.95;
+      window.speechSynthesis.speak(speech);
+    }
+  }
 
   const title = panel.querySelector("#ner-siren-title");
   const detail = panel.querySelector("#ner-siren-detail");
@@ -91,6 +146,7 @@
   function stopSiren(silenceCurrent = true) {
     if (sirenTimer) { clearInterval(sirenTimer); sirenTimer = null; }
     stopTone();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     panel.classList.remove("is-alarming");
     if (silenceCurrent && activeAlert) silenced.add(activeAlert.alert_id);
     if (activeAlert) {
@@ -148,6 +204,14 @@
         alert.verified === true &&
         alert.is_test !== true
       );
+      if (activeAlert && !activeAlert.is_test && activeAlert.status === "DISPATCHED") {
+        const current = alerts.find(alert => alert.alert_id === activeAlert.alert_id);
+        if (!current || String(current.status || "").toUpperCase() !== "DISPATCHED") {
+          activeAlert = current || activeAlert;
+          silenced.add(activeAlert.alert_id);
+          stopSiren(false);
+        }
+      }
       if (!initialized) {
         alerts.forEach(alert => seen.add(alert.alert_id));
         initialized = true;
@@ -156,6 +220,7 @@
         alerts.forEach(alert => { if (alert.alert_id) seen.add(alert.alert_id); });
         if (fresh) {
           activeAlert = fresh;
+          showEmergency(fresh);
           if (!silenced.has(fresh.alert_id)) {
             setStatus("NEW CRITICAL ALERT", true);
             detail.textContent = `${fresh.zone_id || "Unknown zone"} • ${fresh.district || ""}, ${fresh.state || ""}. ${soundEnabled ? "Audible warning started." : "Click Enable sound to hear the warning."}`;
@@ -168,6 +233,7 @@
         detail.textContent = "No active CRITICAL alert detected. Alert checks run every 5 seconds while this page is open.";
       } else if (!activeAlert && critical.length) {
         activeAlert = critical[0];
+        showEmergency(activeAlert);
         setStatus("CRITICAL alert is active", true);
         detail.textContent = "A critical alert already exists. Enable sound if an audible warning is required.";
       }
@@ -181,14 +247,36 @@
   panel.querySelector("#ner-siren-test").addEventListener("click", async () => {
     await enableSound();
     if (soundEnabled) {
-      startSiren({ zone_id: "LOCAL TEST" }, true);
+      try {
+        const response = await fetch(`${API}/test`, {
+          method: "POST",
+          headers: { "X-Alert-Control-Token": controlToken() }
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
+        startSiren({ zone_id: "LOCAL TEST" }, true);
+      } catch (error) {
+        detail.textContent = `Test was not recorded: ${error.message}`;
+        return;
+      }
       setTimeout(() => {
         if (sirenTimer) stopSiren(false);
         if (!activeAlert) setStatus("Emergency audio: enabled", false);
       }, 4000);
     }
   });
-  panel.querySelector("#ner-siren-stop").addEventListener("click", () => stopSiren(true));
+  panel.querySelector("#ner-siren-stop").addEventListener("click", async () => {
+    if (activeAlert && !activeAlert.is_test) {
+      try {
+        await authorizedAction(activeAlert, "SILENCE");
+      } catch (error) {
+        detail.textContent = `Cannot silence alert: ${error.message}`;
+        return;
+      }
+    }
+    stopSiren(true);
+  });
+  emergencyPopup.querySelector("#ner-popup-close").addEventListener("click", () => { emergencyPopup.hidden = true; });
 
   pollAlerts();
   setInterval(pollAlerts, POLL_MS);

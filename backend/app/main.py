@@ -1,10 +1,14 @@
+import json
+import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,12 +62,92 @@ class SimulatePayload(BaseModel):
     risk_level: Optional[str] = None
 
 
+class ThresholdPayload(BaseModel):
+    high_rainfall_mm: float = Field(default=60, gt=0, le=2000)
+    critical_rainfall_mm: float = Field(default=100, gt=0, le=2000)
+    high_tilt_deg: float = Field(default=4, gt=0, le=90)
+    critical_tilt_deg: float = Field(default=8, gt=0, le=90)
+
+
+def _database_path() -> Path:
+    return Path(os.environ.get("DATABASE_PATH", "backend/data/ews.sqlite3")).resolve()
+
+
+def _save_records(table: str, records: List[Dict[str, Any]]) -> None:
+    path = _database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection:
+        with connection:
+            connection.execute(f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            connection.execute(f"DELETE FROM {table}")
+            connection.executemany(f"INSERT INTO {table} (id, body) VALUES (?, ?)", [
+                (record.get("alert_id") or record.get("report_id"), json.dumps(record)) for record in records
+            ])
+
+
+def _load_records(table: str) -> List[Dict[str, Any]]:
+    path = _database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection:
+        with connection:
+            connection.execute(f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            rows = connection.execute(f"SELECT body FROM {table}").fetchall()
+    records = [json.loads(row[0]) for row in rows]
+    return sorted(records, key=lambda record: record.get("created_at", ""), reverse=True)
+
+
+def _load_threshold_overrides() -> Dict[str, float]:
+    path = _database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection:
+        with connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            row = connection.execute("SELECT body FROM settings WHERE key = 'alert_thresholds'").fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def _save_threshold_overrides(overrides: Dict[str, float]) -> None:
+    path = _database_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection:
+        with connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            connection.execute("INSERT OR REPLACE INTO settings (key, body) VALUES ('alert_thresholds', ?)", (json.dumps(overrides),))
+
+
+def _require_control_token(token: Optional[str]) -> None:
+    expected = os.environ.get("ALERT_CONTROL_TOKEN")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Set ALERT_CONTROL_TOKEN before enabling control-room actions")
+    if not token or token != expected:
+        raise HTTPException(status_code=403, detail="Authorized control-room token required")
+
+
+def _model_to_dict(model: BaseModel) -> Dict[str, Any]:
+    if hasattr(model, "model_dump"):
+        return model.model_dump()
+    return model.dict()
+
+
+THRESHOLD_OVERRIDE: Dict[str, float] = _load_threshold_overrides()
+
+
+def _thresholds() -> ThresholdPayload:
+    return ThresholdPayload(
+        high_rainfall_mm=float(os.environ.get("ALERT_HIGH_RAIN_MM", str(THRESHOLD_OVERRIDE.get("high_rainfall_mm", 60)))),
+        critical_rainfall_mm=float(os.environ.get("ALERT_CRITICAL_RAIN_MM", str(THRESHOLD_OVERRIDE.get("critical_rainfall_mm", 100)))),
+        high_tilt_deg=float(os.environ.get("ALERT_HIGH_TILT_DEG", str(THRESHOLD_OVERRIDE.get("high_tilt_deg", 4)))),
+        critical_tilt_deg=float(os.environ.get("ALERT_CRITICAL_TILT_DEG", str(THRESHOLD_OVERRIDE.get("critical_tilt_deg", 8)))),
+    )
+
+
 ZONES_DB: List[Dict[str, Any]] = [
     {
         "zone_id": "NER-ML-01",
         "name": "East Khasi Hills Escarpment",
         "district": "East Khasi Hills",
         "state": "Meghalaya",
+        "affected_locations": ["Sohra", "Laitlyngkot"],
         "lat": 25.5788,
         "lon": 91.8933,
         "risk_level": "HIGH",
@@ -75,6 +159,7 @@ ZONES_DB: List[Dict[str, Any]] = [
         "name": "Gangtok Slope Sector",
         "district": "Gangtok",
         "state": "Sikkim",
+        "affected_locations": ["Tadong", "Ranipool"],
         "lat": 27.3389,
         "lon": 88.6065,
         "risk_level": "MODERATE",
@@ -86,6 +171,7 @@ ZONES_DB: List[Dict[str, Any]] = [
         "name": "Haflong Hill Corridor",
         "district": "Dima Hasao",
         "state": "Assam",
+        "affected_locations": ["Haflong Town", "Maibang"],
         "lat": 25.1700,
         "lon": 93.0175,
         "risk_level": "MODERATE",
@@ -97,6 +183,7 @@ ZONES_DB: List[Dict[str, Any]] = [
         "name": "Tawang Mountain Pass",
         "district": "Tawang",
         "state": "Arunachal Pradesh",
+        "affected_locations": ["Tawang Mountain Pass"],
         "lat": 27.5861,
         "lon": 91.8594,
         "risk_level": "LOW",
@@ -107,6 +194,8 @@ ZONES_DB: List[Dict[str, Any]] = [
 
 ALERTS_DB: List[Dict[str, Any]] = []
 REPORTS_DB: List[Dict[str, Any]] = []
+ALERTS_DB.extend(_load_records("alerts"))
+REPORTS_DB.extend(_load_records("reports"))
 
 
 def _utc_now() -> str:
@@ -136,8 +225,10 @@ def _create_alert(
     resolved_lat = lat if lat is not None else (zone["lat"] if zone else 25.5788)
     resolved_lon = lon if lon is not None else (zone["lon"] if zone else 91.8933)
     normalized_risk = (risk_level or "CRITICAL").upper()
+    if normalized_risk not in {"LOW", "MODERATE", "HIGH", "CRITICAL"}:
+        raise HTTPException(status_code=422, detail="risk_level must be LOW, MODERATE, HIGH, or CRITICAL")
 
-    if zone:
+    if zone and not is_test:
         zone["risk_level"] = normalized_risk
 
     alert = {
@@ -146,6 +237,7 @@ def _create_alert(
         "zone_name": zone["name"] if zone else zone_id.strip().upper(),
         "district": resolved_district,
         "state": resolved_state,
+        "affected_locations": zone.get("affected_locations", [resolved_district]) if zone else [resolved_district],
         "lat": resolved_lat,
         "lon": resolved_lon,
         "risk_level": normalized_risk,
@@ -155,8 +247,10 @@ def _create_alert(
         "message": message
         or f"{'[TEST] ' if is_test else ''}{normalized_risk} landslide alert triggered for {resolved_district}, {resolved_state}",
         "created_at": _utc_now(),
+        "history": [{"event": "CREATED", "status": "ACTIVE", "timestamp": _utc_now()}],
     }
     ALERTS_DB.insert(0, alert)
+    _save_records("alerts", ALERTS_DB)
     return alert
 
 
@@ -228,7 +322,9 @@ def trigger_alert(
     lon: Optional[float] = Query(default=None),
     message: Optional[str] = Query(default=None),
     payload: Optional[AlertTriggerPayload] = None,
+    x_alert_control_token: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
+    _require_control_token(x_alert_control_token)
     resolved_zone_id = payload.zone_id if payload else zone_id
     if not resolved_zone_id or not resolved_zone_id.strip():
         raise HTTPException(status_code=422, detail="zone_id is required")
@@ -251,7 +347,9 @@ def trigger_test_alert(
     zone_id: str = Query(default="NER-ML-01"),
     risk_level: str = Query(default="CRITICAL"),
     message: Optional[str] = Query(default=None),
+    x_alert_control_token: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
+    _require_control_token(x_alert_control_token)
     alert = _create_alert(
         zone_id=zone_id,
         risk_level=risk_level,
@@ -262,7 +360,8 @@ def trigger_test_alert(
 
 
 @app.post("/api/v1/alerts/generate")
-def generate_alert(payload: Optional[AlertTriggerPayload] = None) -> Dict[str, Any]:
+def generate_alert(payload: Optional[AlertTriggerPayload] = None, x_alert_control_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    _require_control_token(x_alert_control_token)
     zone_id = payload.zone_id if payload else "NER-ML-01"
     risk_level = payload.risk_level if payload else "HIGH"
     alert = _create_alert(zone_id=zone_id, risk_level=risk_level, is_test=False)
@@ -270,7 +369,8 @@ def generate_alert(payload: Optional[AlertTriggerPayload] = None) -> Dict[str, A
 
 
 @app.post("/api/v1/alerts/{alert_id}/verify")
-def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
+def verify_and_dispatch_alert(alert_id: str, x_alert_control_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    _require_control_token(x_alert_control_token)
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
             if alert.get("is_test", False):
@@ -278,21 +378,28 @@ def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
             alert["verified"] = True
             alert["status"] = "DISPATCHED"
             alert["verified_at"] = _utc_now()
+            alert.setdefault("history", []).append({"event": "VERIFIED_AND_DISPATCHED", "status": alert["status"], "timestamp": alert["verified_at"]})
+            _save_records("alerts", ALERTS_DB)
             return {"status": "verified_and_dispatched", "alert": alert}
     raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
 
 @app.post("/api/v1/alerts/{alert_id}/action")
-def alert_action_route(alert_id: str, body: AlertActionPayload) -> Dict[str, Any]:
+def alert_action_route(alert_id: str, body: AlertActionPayload, x_alert_control_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    _require_control_token(x_alert_control_token)
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
             if alert.get("is_test", False):
                 raise HTTPException(status_code=409, detail="Test alerts cannot be changed through operational actions")
             action_upper = body.action.strip().upper()
+            if action_upper not in {"ACKNOWLEDGE", "SILENCE", "RESOLVE", "CLOSE"}:
+                raise HTTPException(status_code=422, detail="Unsupported alert action")
             alert["status"] = "RESOLVED" if action_upper in {"RESOLVE", "CLOSE"} else action_upper
             alert["last_action"] = action_upper
             alert["notes"] = body.notes
             alert["updated_at"] = _utc_now()
+            alert.setdefault("history", []).append({"event": action_upper, "status": alert["status"], "timestamp": alert["updated_at"]})
+            _save_records("alerts", ALERTS_DB)
             return {"status": "updated", "alert": alert}
     raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
@@ -319,6 +426,7 @@ async def submit_report(
         "created_at": _utc_now(),
     }
     REPORTS_DB.insert(0, report)
+    _save_records("reports", REPORTS_DB)
     return {"status": "submitted", "report": report}
 
 
@@ -338,37 +446,69 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
     tilt_deg = data.tilt_deg if data.tilt_deg is not None else (data.inclinometer_tilt_deg or 0.0)
     pore_pressure_kpa = data.pore_pressure_kpa or 0.0
 
+    limits = _thresholds()
     computed_risk = "LOW"
-    if rainfall_mm >= 100 or tilt_deg >= 8.0:
+    if rainfall_mm >= limits.critical_rainfall_mm or tilt_deg >= limits.critical_tilt_deg:
         computed_risk = "CRITICAL"
-    elif rainfall_mm >= 60 or tilt_deg >= 4.0:
+    elif rainfall_mm >= limits.high_rainfall_mm or tilt_deg >= limits.high_tilt_deg:
         computed_risk = "HIGH"
     elif rainfall_mm >= 30:
         computed_risk = "MODERATE"
 
-    zone["rainfall_mm"] = rainfall_mm
-    zone["soil_moisture"] = soil_moisture
-    zone["tilt_deg"] = tilt_deg
-    zone["pore_pressure_kpa"] = pore_pressure_kpa
-    zone["risk_level"] = computed_risk
+    if not data.is_test:
+        zone["rainfall_mm"] = rainfall_mm
+        zone["soil_moisture"] = soil_moisture
+        zone["tilt_deg"] = tilt_deg
+        zone["pore_pressure_kpa"] = pore_pressure_kpa
+        zone["risk_level"] = computed_risk
 
     # Simulator and explicitly marked test readings may update diagnostics but never create
     # an operational alert that can be verified/dispatched or sound the emergency siren.
     alert = None
+    alert_created = False
     if not data.is_test and computed_risk in {"HIGH", "CRITICAL"}:
-        alert = _create_alert(
-            zone_id=data.zone_id,
-            risk_level=computed_risk,
-            message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
-        )
+        alert = next((item for item in ALERTS_DB
+                      if item["zone_id"] == zone["zone_id"]
+                      and item["risk_level"] == computed_risk
+                      and not item.get("is_test", False)
+                      and item["status"] in {"ACTIVE", "DISPATCHED", "SILENCE", "ACKNOWLEDGE"}), None)
+        if alert is None:
+            alert = _create_alert(
+                zone_id=data.zone_id,
+                risk_level=computed_risk,
+                message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
+            )
+            alert_created = True
 
     return {
         "status": "test_ingested" if data.is_test else "ingested",
         "zone_id": zone["zone_id"],
         "computed_risk": computed_risk,
-        "alert_created": alert is not None,
+        "alert_created": alert_created,
         "alert": alert,
+        "thresholds": _model_to_dict(limits),
     }
+
+
+@app.get("/api/v1/alerts/history")
+def alert_history() -> List[Dict[str, Any]]:
+    return ALERTS_DB
+
+
+@app.get("/api/v1/alerts/thresholds")
+def get_alert_thresholds() -> Dict[str, float]:
+    return _model_to_dict(_thresholds())
+
+
+@app.put("/api/v1/alerts/thresholds")
+def set_alert_thresholds(data: ThresholdPayload, x_alert_control_token: Optional[str] = Header(default=None)) -> Dict[str, float]:
+    global THRESHOLD_OVERRIDE
+    _require_control_token(x_alert_control_token)
+    if data.critical_rainfall_mm <= data.high_rainfall_mm or data.critical_tilt_deg <= data.high_tilt_deg:
+        raise HTTPException(status_code=422, detail="Critical thresholds must be greater than high thresholds")
+    THRESHOLD_OVERRIDE = _model_to_dict(data)
+    _save_threshold_overrides(THRESHOLD_OVERRIDE)
+    return THRESHOLD_OVERRIDE
 
 
 @app.post("/api/v1/sensors/update")
