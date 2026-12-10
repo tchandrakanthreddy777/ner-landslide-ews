@@ -286,6 +286,8 @@ def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
 def alert_action_route(alert_id: str, body: AlertActionPayload) -> Dict[str, Any]:
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
+            if alert.get("is_test", False):
+                raise HTTPException(status_code=409, detail="Test alerts cannot be changed through operational actions")
             action_upper = body.action.strip().upper()
             alert["status"] = "RESOLVED" if action_upper in {"RESOLVE", "CLOSE"} else action_upper
             alert["last_action"] = action_upper
