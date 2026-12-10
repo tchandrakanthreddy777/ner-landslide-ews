@@ -144,7 +144,8 @@
       if (!Array.isArray(alerts)) throw new Error("Unexpected alert response.");
       const critical = alerts.filter(alert =>
         String(alert.risk_level || "").toUpperCase() === "CRITICAL" &&
-        ["ACTIVE", "DISPATCHED"].includes(String(alert.status || "").toUpperCase()) &&
+        String(alert.status || "").toUpperCase() === "DISPATCHED" &&
+        alert.verified === true &&
         alert.is_test !== true
       );
       if (!initialized) {
