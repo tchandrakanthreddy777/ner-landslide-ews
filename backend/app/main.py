@@ -37,11 +37,19 @@ class AlertActionPayload(BaseModel):
 
 
 class TelemetryPayload(BaseModel):
-    zone_id: str
-    rainfall_mm: float = 0.0
-    soil_moisture: float = 0.0
-    tilt_deg: float = 0.0
-    pore_pressure_kpa: float = 0.0
+    zone_id: str = Field(..., min_length=1)
+    # Accept both the dashboard's compact fields and simulator/model feature names.
+    rainfall_mm: Optional[float] = Field(default=None, ge=0, le=2000)
+    soil_moisture: Optional[float] = Field(default=None, ge=0, le=1)
+    tilt_deg: Optional[float] = Field(default=None, ge=0, le=90)
+    pore_pressure_kpa: Optional[float] = Field(default=None, ge=0, le=10000)
+    rain_1h_mm: Optional[float] = Field(default=None, ge=0, le=1000)
+    rain_24h_mm: Optional[float] = Field(default=None, ge=0, le=2000)
+    rain_48h_mm: Optional[float] = Field(default=None, ge=0, le=4000)
+    soil_moisture_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    soil_moisture_delta_3h: Optional[float] = Field(default=None, ge=-100, le=100)
+    inclinometer_tilt_deg: Optional[float] = Field(default=None, ge=0, le=90)
+    is_test: bool = False
 
 
 class SimulatePayload(BaseModel):
@@ -265,6 +273,8 @@ def generate_alert(payload: Optional[AlertTriggerPayload] = None) -> Dict[str, A
 def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
+            if alert.get("is_test", False):
+                raise HTTPException(status_code=409, detail="Test alerts cannot be verified or dispatched")
             alert["verified"] = True
             alert["status"] = "DISPATCHED"
             alert["verified_at"] = _utc_now()
@@ -313,30 +323,46 @@ async def submit_report(
 @app.post("/api/v1/telemetry")
 def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
     zone = _find_zone(data.zone_id)
+    if not zone:
+        raise HTTPException(status_code=404, detail=f"Zone '{data.zone_id}' not found")
+
+    # Normalize the model/simulator contract into the dashboard/API contract.
+    rainfall_mm = data.rainfall_mm
+    if rainfall_mm is None:
+        rainfall_mm = data.rain_24h_mm if data.rain_24h_mm is not None else (data.rain_1h_mm or 0.0)
+    soil_moisture = data.soil_moisture
+    if soil_moisture is None:
+        soil_moisture = (data.soil_moisture_pct / 100.0) if data.soil_moisture_pct is not None else 0.0
+    tilt_deg = data.tilt_deg if data.tilt_deg is not None else (data.inclinometer_tilt_deg or 0.0)
+    pore_pressure_kpa = data.pore_pressure_kpa or 0.0
+
     computed_risk = "LOW"
-    if data.rainfall_mm >= 100 or data.tilt_deg >= 8.0:
+    if rainfall_mm >= 100 or tilt_deg >= 8.0:
         computed_risk = "CRITICAL"
-    elif data.rainfall_mm >= 60 or data.tilt_deg >= 4.0:
+    elif rainfall_mm >= 60 or tilt_deg >= 4.0:
         computed_risk = "HIGH"
-    elif data.rainfall_mm >= 30:
+    elif rainfall_mm >= 30:
         computed_risk = "MODERATE"
 
-    if zone:
-        zone["rainfall_mm"] = data.rainfall_mm
-        zone["soil_moisture"] = data.soil_moisture
-        zone["risk_level"] = computed_risk
+    zone["rainfall_mm"] = rainfall_mm
+    zone["soil_moisture"] = soil_moisture
+    zone["tilt_deg"] = tilt_deg
+    zone["pore_pressure_kpa"] = pore_pressure_kpa
+    zone["risk_level"] = computed_risk
 
+    # Simulator and explicitly marked test readings may update diagnostics but never create
+    # an operational alert that can be verified/dispatched or sound the emergency siren.
     alert = None
-    if computed_risk in {"HIGH", "CRITICAL"}:
+    if not data.is_test and computed_risk in {"HIGH", "CRITICAL"}:
         alert = _create_alert(
             zone_id=data.zone_id,
             risk_level=computed_risk,
-            message=f"Telemetry threshold exceeded ({data.rainfall_mm} mm rain, {data.tilt_deg} deg tilt)",
+            message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
         )
 
     return {
-        "status": "ingested",
-        "zone_id": data.zone_id,
+        "status": "test_ingested" if data.is_test else "ingested",
+        "zone_id": zone["zone_id"],
         "computed_risk": computed_risk,
         "alert_created": alert is not None,
         "alert": alert,
