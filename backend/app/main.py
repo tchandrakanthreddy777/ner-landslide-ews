@@ -357,7 +357,8 @@ def simulate_stress(sim: SimulatePayload) -> Dict[str, Any]:
     alert = _create_alert(
         zone_id=sim.zone_id,
         risk_level=risk,
-        message=f"Simulation run with rainfall={simulated_rain} mm",
+        message=f"[SIMULATION] Simulation run with rainfall={simulated_rain} mm",
+        is_test=True,
     )
     return {
         "status": "simulated",
