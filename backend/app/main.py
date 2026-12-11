@@ -107,6 +107,8 @@ ZONES_DB: List[Dict[str, Any]] = [
 
 ALERTS_DB: List[Dict[str, Any]] = []
 REPORTS_DB: List[Dict[str, Any]] = []
+# Recent telemetry history for replay; in-memory until persistent storage is configured.
+TELEMETRY_HISTORY_DB: List[Dict[str, Any]] = []
 
 
 def _utc_now() -> str:
@@ -322,6 +324,25 @@ async def submit_report(
     return {"status": "submitted", "report": report}
 
 
+@app.get("/api/v1/telemetry/history")
+def get_telemetry_history(
+    zone_id: str = Query(..., min_length=1),
+    hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=2000, ge=1, le=5000),
+) -> List[Dict[str, Any]]:
+    """Return real recorded telemetry for one zone, oldest first, within the requested window."""
+    zone = _find_zone(zone_id)
+    if not zone:
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found")
+
+    cutoff = datetime.now(timezone.utc).timestamp() - (hours * 60 * 60)
+    records = [
+        item for item in TELEMETRY_HISTORY_DB
+        if item["zone_id"] == zone["zone_id"]
+        and datetime.fromisoformat(item["recorded_at"]).timestamp() >= cutoff
+    ]
+    return records[-limit:]
+
 @app.post("/api/v1/telemetry")
 def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
     zone = _find_zone(data.zone_id)
@@ -362,6 +383,20 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
             message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
         )
 
+    # Save the actual sensor reading and calculated risk for historical replay.
+    TELEMETRY_HISTORY_DB.append({
+        "record_id": f"TEL-{uuid4().hex[:10].upper()}",
+        "zone_id": zone["zone_id"],
+        "recorded_at": _utc_now(),
+        "rainfall_mm": rainfall_mm,
+        "soil_moisture": soil_moisture,
+        "tilt_deg": tilt_deg,
+        "pore_pressure_kpa": pore_pressure_kpa,
+        "risk_level": computed_risk,
+        "is_test": data.is_test,
+    })
+    if len(TELEMETRY_HISTORY_DB) > 5000:
+        del TELEMETRY_HISTORY_DB[:-5000]
     return {
         "status": "test_ingested" if data.is_test else "ingested",
         "zone_id": zone["zone_id"],
