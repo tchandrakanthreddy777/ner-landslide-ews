@@ -2,6 +2,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.metrics import average_precision_score, precision_score, recall_score
 from xgboost import XGBClassifier
 
 FEATURES = [
@@ -18,9 +19,9 @@ FEATURES = [
     "road_cut_factor",
 ]
 
-def train_and_save():
-    rng = np.random.default_rng(42)
-    n = 12000
+def make_synthetic_dataset(n: int = 12000, seed: int = 42):
+    """Generate reproducible demo data; these labels are not observed landslide events."""
+    rng = np.random.default_rng(seed)
 
     rain_24h = rng.exponential(scale=38.0, size=n).clip(0, 320)
     rain_48h = (rain_24h * rng.uniform(1.1, 1.8, size=n)).clip(0, 480)
@@ -79,6 +80,25 @@ def train_and_save():
         "road_cut_factor": road_cut_factor,
     })
 
+    return df, y
+
+
+def evaluate_synthetic_holdout(model, n: int = 1200, seed: int = 2027):
+    """Measure reproducibility on synthetic holdout data, never as field validation."""
+    features, labels = make_synthetic_dataset(n=n, seed=seed)
+    probabilities = model.predict_proba(features[FEATURES])[:, 1]
+    predicted = (probabilities >= 0.5).astype(int)
+    return {
+        "precision": float(precision_score(labels, predicted, zero_division=0)),
+        "recall": float(recall_score(labels, predicted, zero_division=0)),
+        "pr_auc": float(average_precision_score(labels, probabilities)),
+        "sample_count": int(n),
+        "positive_count": int(labels.sum()),
+    }
+
+
+def train_and_save():
+    df, y = make_synthetic_dataset(n=12000, seed=42)
     model = XGBClassifier(
         n_estimators=180,
         max_depth=5,
@@ -96,3 +116,4 @@ def train_and_save():
 
 if __name__ == "__main__":
     train_and_save()
+

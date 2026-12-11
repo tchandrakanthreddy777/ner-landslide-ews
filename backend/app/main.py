@@ -1,14 +1,18 @@
 from datetime import datetime, timezone
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
 import httpx
+import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sklearn.metrics import average_precision_score, precision_score, recall_score
 
 app = FastAPI(title="NER Landslide Early Warning System API", version="1.0.0")
 
@@ -34,6 +38,16 @@ class AlertTriggerPayload(BaseModel):
 class AlertActionPayload(BaseModel):
     action: str = Field(default="ACKNOWLEDGE")
     notes: Optional[str] = None
+
+
+class ReportReviewPayload(BaseModel):
+    status: Literal["VERIFIED", "REJECTED"]
+    notes: Optional[str] = None
+
+
+class ModelPredictionPayload(BaseModel):
+    features: Dict[str, float]
+    is_test: bool = True
 
 
 class TelemetryPayload(BaseModel):
@@ -107,6 +121,16 @@ ZONES_DB: List[Dict[str, Any]] = [
 
 ALERTS_DB: List[Dict[str, Any]] = []
 REPORTS_DB: List[Dict[str, Any]] = []
+REPORT_PHOTOS_DB: Dict[str, Dict[str, Any]] = {}
+# Recent telemetry history for replay; in-memory until persistent storage is configured.
+TELEMETRY_HISTORY_DB: List[Dict[str, Any]] = []
+MODEL_FEATURES = [
+    "rain_1h_mm", "rain_24h_mm", "rain_48h_mm", "soil_moisture_pct",
+    "soil_moisture_delta_3h", "inclinometer_tilt_deg", "pore_pressure_kpa",
+    "slope_deg", "geology_fragility", "ndvi_index", "road_cut_factor",
+]
+MAX_REPORT_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_EVALUATION_CSV_BYTES = 5 * 1024 * 1024
 
 
 def _utc_now() -> str:
@@ -118,6 +142,13 @@ def _find_zone(zone_id: str) -> Optional[Dict[str, Any]]:
         if zone["zone_id"].upper() == zone_id.strip().upper():
             return zone
     return None
+
+
+@lru_cache(maxsize=1)
+def _get_risk_engine():
+    from .models.ml_engine import LandslideRiskEngine
+
+    return LandslideRiskEngine()
 
 
 def _create_alert(
@@ -155,6 +186,7 @@ def _create_alert(
         "message": message
         or f"{'[TEST] ' if is_test else ''}{normalized_risk} landslide alert triggered for {resolved_district}, {resolved_state}",
         "created_at": _utc_now(),
+        "history": [{"event": "CREATED", "status": "ACTIVE", "timestamp": _utc_now()}],
     }
     ALERTS_DB.insert(0, alert)
     return alert
@@ -278,6 +310,11 @@ def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
             alert["verified"] = True
             alert["status"] = "DISPATCHED"
             alert["verified_at"] = _utc_now()
+            alert.setdefault("history", []).append({
+                "event": "VERIFIED_AND_DISPATCHED",
+                "status": alert["status"],
+                "timestamp": alert["verified_at"],
+            })
             return {"status": "verified_and_dispatched", "alert": alert}
     raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
@@ -289,10 +326,24 @@ def alert_action_route(alert_id: str, body: AlertActionPayload) -> Dict[str, Any
             if alert.get("is_test", False):
                 raise HTTPException(status_code=409, detail="Test alerts cannot be changed through operational actions")
             action_upper = body.action.strip().upper()
-            alert["status"] = "RESOLVED" if action_upper in {"RESOLVE", "CLOSE"} else action_upper
+            if action_upper not in {"ACKNOWLEDGE", "RESOLVE", "CLOSE", "DISMISS"}:
+                raise HTTPException(status_code=422, detail="Action must be ACKNOWLEDGE, RESOLVE, CLOSE, or DISMISS")
+            status = {
+                "ACKNOWLEDGE": "ACKNOWLEDGED",
+                "RESOLVE": "RESOLVED",
+                "CLOSE": "RESOLVED",
+                "DISMISS": "DISMISSED",
+            }[action_upper]
+            alert["status"] = status
             alert["last_action"] = action_upper
             alert["notes"] = body.notes
             alert["updated_at"] = _utc_now()
+            alert.setdefault("history", []).append({
+                "event": action_upper,
+                "status": status,
+                "timestamp": alert["updated_at"],
+                "notes": body.notes,
+            })
             return {"status": "updated", "alert": alert}
     raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
@@ -304,23 +355,168 @@ def list_reports() -> List[Dict[str, Any]]:
 
 @app.post("/api/v1/reports")
 async def submit_report(
+    client_report_id: Optional[str] = Form(default=None, max_length=80),
     zone_id: str = Form(default="NER-ML-01"),
     description: str = Form(default="Landslide / crack observation reported"),
     reporter_name: str = Form(default="Field Reporter"),
+    location: Optional[str] = Form(default=None),
+    latitude: Optional[float] = Form(default=None, ge=-90, le=90),
+    longitude: Optional[float] = Form(default=None, ge=-180, le=180),
     photo: Optional[UploadFile] = File(default=None),
 ) -> Dict[str, Any]:
-    photo_filename = photo.filename if photo else None
+    if client_report_id:
+        existing = next((item for item in REPORTS_DB if item.get("client_report_id") == client_report_id), None)
+        if existing:
+            return {"status": "already_submitted", "report": existing}
+    if not _find_zone(zone_id):
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found")
+    photo_filename = None
+    photo_bytes = None
+    photo_type = None
+    if photo and photo.filename:
+        if not (photo.content_type or "").startswith("image/"):
+            raise HTTPException(status_code=415, detail="Report attachment must be an image")
+        photo_bytes = await photo.read(MAX_REPORT_PHOTO_BYTES + 1)
+        if len(photo_bytes) > MAX_REPORT_PHOTO_BYTES:
+            raise HTTPException(status_code=413, detail="Report image must be 5 MB or smaller")
+        photo_filename = Path(photo.filename).name[:160]
+        photo_type = photo.content_type or "application/octet-stream"
     report = {
         "report_id": f"RPT-{uuid4().hex[:8].upper()}",
-        "zone_id": zone_id,
+        "client_report_id": client_report_id,
+        "zone_id": _find_zone(zone_id)["zone_id"],
         "description": description,
         "reporter_name": reporter_name,
+        "location": location,
+        "latitude": latitude,
+        "longitude": longitude,
         "photo_filename": photo_filename,
+        "photo_url": None,
+        "status": "PENDING_REVIEW",
         "created_at": _utc_now(),
+        "history": [{"event": "SUBMITTED", "status": "PENDING_REVIEW", "timestamp": _utc_now()}],
     }
+    if photo_bytes is not None:
+        REPORT_PHOTOS_DB[report["report_id"]] = {"content": photo_bytes, "content_type": photo_type}
+        report["photo_url"] = f"/api/v1/reports/{report['report_id']}/photo"
     REPORTS_DB.insert(0, report)
     return {"status": "submitted", "report": report}
 
+
+@app.get("/api/v1/reports/{report_id}/photo")
+def get_report_photo(report_id: str) -> Response:
+    photo = REPORT_PHOTOS_DB.get(report_id)
+    if not photo:
+        raise HTTPException(status_code=404, detail="Report photo not found")
+    return Response(
+        content=photo["content"],
+        media_type=photo["content_type"],
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/v1/reports/{report_id}/verify")
+def review_report(report_id: str, body: ReportReviewPayload) -> Dict[str, Any]:
+    for report in REPORTS_DB:
+        if report["report_id"] == report_id:
+            report["status"] = body.status
+            report["review_notes"] = body.notes
+            report["reviewed_at"] = _utc_now()
+            report.setdefault("history", []).append({
+                "event": body.status,
+                "status": body.status,
+                "timestamp": report["reviewed_at"],
+                "notes": body.notes,
+            })
+            return {"status": "reviewed", "report": report}
+    raise HTTPException(status_code=404, detail=f"Report '{report_id}' not found")
+
+
+@app.get("/api/v1/telemetry/history")
+def get_telemetry_history(
+    zone_id: str = Query(..., min_length=1),
+    hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=2000, ge=1, le=5000),
+) -> List[Dict[str, Any]]:
+    """Return real recorded telemetry for one zone, oldest first, within the requested window."""
+    zone = _find_zone(zone_id)
+    if not zone:
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found")
+
+    cutoff = datetime.now(timezone.utc).timestamp() - (hours * 60 * 60)
+    records = [
+        item for item in TELEMETRY_HISTORY_DB
+        if item["zone_id"] == zone["zone_id"]
+        and datetime.fromisoformat(item["recorded_at"]).timestamp() >= cutoff
+    ]
+    return records[-limit:]
+
+
+@app.post("/api/v1/model/predict")
+def predict_model(payload: ModelPredictionPayload) -> Dict[str, Any]:
+    missing = [feature for feature in MODEL_FEATURES if feature not in payload.features]
+    if missing:
+        raise HTTPException(status_code=422, detail={"message": "All model features are required", "missing": missing})
+    try:
+        result = _get_risk_engine().score(payload.features)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Risk model unavailable: {exc}") from exc
+    result["is_test"] = payload.is_test
+    result["warning"] = "Prototype output from a model trained on synthetic data; not an operational warning."
+    return result
+
+
+@app.get("/api/v1/model/evaluation")
+def get_model_evaluation() -> Dict[str, Any]:
+    try:
+        from .models.train_model import evaluate_synthetic_holdout
+
+        result = evaluate_synthetic_holdout(_get_risk_engine().model)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Model evaluation unavailable: {exc}") from exc
+    return {
+        **result,
+        "validation_status": "synthetic_holdout_only",
+        "message": "These metrics measure a synthetic holdout set. They do not establish real-world or historical-event accuracy.",
+    }
+
+
+@app.post("/api/v1/model/evaluation/history")
+async def evaluate_historical_events(file: UploadFile = File(...)) -> Dict[str, Any]:
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Upload a CSV file with verified historical labels")
+    content = await file.read(MAX_EVALUATION_CSV_BYTES + 1)
+    if len(content) > MAX_EVALUATION_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV must be 5 MB or smaller")
+    try:
+        dataset = pd.read_csv(BytesIO(content))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Could not read the uploaded CSV") from exc
+    required = MODEL_FEATURES + ["landslide_occurred"]
+    missing = [column for column in required if column not in dataset.columns]
+    if missing:
+        raise HTTPException(status_code=422, detail={"message": "CSV is missing required columns", "missing": missing})
+    if len(dataset) < 2 or len(dataset) > 10000:
+        raise HTTPException(status_code=422, detail="CSV must contain 2 to 10,000 labeled rows")
+    dataset = dataset[required].apply(pd.to_numeric, errors="coerce").dropna()
+    labels = dataset["landslide_occurred"]
+    if dataset.empty or not labels.isin([0, 1]).all() or labels.nunique() != 2:
+        raise HTTPException(status_code=422, detail="Labels must contain both classes encoded as 0 or 1, with complete numeric feature data")
+    try:
+        model = _get_risk_engine().model
+        probabilities = model.predict_proba(dataset[MODEL_FEATURES])[:, 1]
+        predicted = (probabilities >= 0.5).astype(int)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Risk model unavailable: {exc}") from exc
+    return {
+        "precision": float(precision_score(labels, predicted, zero_division=0)),
+        "recall": float(recall_score(labels, predicted, zero_division=0)),
+        "pr_auc": float(average_precision_score(labels, probabilities)),
+        "sample_count": int(len(dataset)),
+        "positive_count": int(labels.sum()),
+        "validation_status": "uploaded_historical_labels",
+        "message": "Metrics apply only to the uploaded labeled rows; the file was evaluated in memory and not saved.",
+    }
 
 @app.post("/api/v1/telemetry")
 def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
@@ -362,6 +558,20 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
             message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
         )
 
+    # Save the actual sensor reading and calculated risk for historical replay.
+    TELEMETRY_HISTORY_DB.append({
+        "record_id": f"TEL-{uuid4().hex[:10].upper()}",
+        "zone_id": zone["zone_id"],
+        "recorded_at": _utc_now(),
+        "rainfall_mm": rainfall_mm,
+        "soil_moisture": soil_moisture,
+        "tilt_deg": tilt_deg,
+        "pore_pressure_kpa": pore_pressure_kpa,
+        "risk_level": computed_risk,
+        "is_test": data.is_test,
+    })
+    if len(TELEMETRY_HISTORY_DB) > 5000:
+        del TELEMETRY_HISTORY_DB[:-5000]
     return {
         "status": "test_ingested" if data.is_test else "ingested",
         "zone_id": zone["zone_id"],
@@ -406,3 +616,4 @@ if FRONTEND_DIR.exists():
         if index_file.exists():
             return FileResponse(str(index_file))
         return {"status": "ok", "message": "NER Landslide EWS backend running"}
+

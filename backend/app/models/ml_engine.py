@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import shap
 
-from app.models.train_model import train_and_save
+from .train_model import train_and_save
 
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "data" / "model.joblib"
@@ -75,31 +75,28 @@ class LandslideRiskEngine:
             contributions.append({
                 "feature": feat,
                 "label": FRIENDLY_NAMES.get(feat, feat),
-                "impact": round(float(val) * 18.0, 1),
+                "input_value": round(float(row[feat]), 3),
+                # TreeExplainer returns raw model-margin contributions here.
+                "impact": round(float(val), 4),
             })
 
         contributions.sort(key=lambda x: abs(x["impact"]), reverse=True)
 
         if score_0_100 >= 80:
             tier = "CRITICAL"
-            road_status = "BLOCKED / EVACUATE"
         elif score_0_100 >= 55:
             tier = "HIGH"
-            road_status = "RESTRICTED (HEAVY VEHICLES HALTED)"
         elif score_0_100 >= 30:
             tier = "MODERATE"
-            road_status = "CAUTION / WATCH"
         else:
             tier = "LOW"
-            road_status = "OPEN"
-
-        confidence = 0.92 if health["healthy"] else 0.64
 
         return {
             "risk_score": score_0_100,
             "tier": tier,
-            "road_status": road_status,
-            "confidence": confidence,
             "sensor_health": health,
             "top_drivers": contributions[:4],
+            "contribution_basis": "raw TreeSHAP model-margin contribution; not percentage points",
+            "validation_status": "synthetic_training_data_only",
         }
+
