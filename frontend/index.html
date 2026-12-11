@@ -109,6 +109,9 @@
     th { color: var(--muted); font-size: 0.78rem; }
     .hidden { display: none !important; }
     .small { font-size: 0.78rem; color: var(--muted); }
+    .history-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .history-controls button.active { border-color: var(--accent); color: var(--accent); background: #0c4a6e; }
+    .history-status { padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
   </style>
 </head>
 <body>
@@ -139,6 +142,7 @@
     <button class="tab-btn active" data-tab="all" onclick="switchTab('all', this)">All Modules</button>
     <button class="tab-btn" data-tab="map" onclick="switchTab('map', this)">1. Live NER Risk Map</button>
     <button class="tab-btn" data-tab="sensors" onclick="switchTab('sensors', this)">2. Smart Sensor Monitoring</button>
+    <button class="tab-btn" data-tab="history" onclick="switchTab('history', this)">7. Historical Replay</button>
     <button class="tab-btn" data-tab="ai" onclick="switchTab('ai', this)">3. AI Risk Prediction</button>
     <button class="tab-btn" data-tab="alerts" onclick="switchTab('alerts', this)">4. Automatic Warning System</button>
     <button class="tab-btn" data-tab="reports" onclick="switchTab('reports', this)">5. Citizen Reporting</button>
@@ -190,6 +194,28 @@
       </div>
     </section>
 
+    <!-- 7. HISTORICAL LANDSLIDE REPLAY -->
+    <section class="card col-12" data-section="history">
+      <h2><span>7. Historical Landslide Replay</span><span class="small" id="historyCount">No readings loaded</span></h2>
+      <p class="small">Replay recorded sensor readings for the selected zone. A time point is shown only when a real reading exists near that time.</p>
+      <div class="history-controls">
+        <button type="button" data-history-hours="24" onclick="replayHistoricalReading(24)">T-24</button>
+        <button type="button" data-history-hours="12" onclick="replayHistoricalReading(12)">T-12</button>
+        <button type="button" data-history-hours="6" onclick="replayHistoricalReading(6)">T-6</button>
+        <button type="button" data-history-hours="3" onclick="replayHistoricalReading(3)">T-3</button>
+        <button type="button" data-history-hours="1" onclick="replayHistoricalReading(1)">T-1</button>
+        <button type="button" class="btn-accent" onclick="loadHistoricalReplay()">Refresh History</button>
+      </div>
+      <div class="history-status" id="historyMessage" aria-live="polite">Select a time point to load recorded history for this zone.</div>
+      <div class="grid-2">
+        <div class="metric"><div class="label">Recorded Risk</div><div class="val" id="historyRisk">—</div></div>
+        <div class="metric"><div class="label">Recorded At</div><div class="val" id="historyTime" style="font-size:0.9rem;">—</div></div>
+        <div class="metric"><div class="label">Rainfall</div><div class="val" id="historyRain">—</div></div>
+        <div class="metric"><div class="label">Soil Moisture</div><div class="val" id="historySoil">—</div></div>
+        <div class="metric"><div class="label">Ground Tilt</div><div class="val" id="historyTilt">—</div></div>
+        <div class="metric"><div class="label">Pore Pressure</div><div class="val" id="historyPressure">—</div></div>
+      </div>
+    </section>
     <!-- 2. SMART SENSOR MONITORING -->
     <section class="card col-6" data-section="sensors">
       <h2>
@@ -490,6 +516,57 @@
         });
       } catch (_) {}
       await loadBackendState();
+    }
+
+    async function loadHistoricalReplay() {
+      const message = document.getElementById("historyMessage");
+      const count = document.getElementById("historyCount");
+      message.textContent = "Loading recorded telemetry...";
+      try {
+        const url = "/api/v1/telemetry/history?zone_id=" + encodeURIComponent(selectedZoneId) + "&hours=24&limit=2000";
+        const response = await fetch(url);
+        if (!response.ok) {
+          const detail = await response.json().catch(() => ({}));
+          throw new Error(detail.detail || "Unable to load historical telemetry");
+        }
+        const records = await response.json();
+        count.textContent = records.length + " recorded reading(s) • " + selectedZoneId;
+        message.textContent = records.length
+          ? "History loaded. Choose T-24, T-12, T-6, T-3 or T-1 to replay the nearest real reading."
+          : "No readings have been recorded for this zone in the last 24 hours. Submit sensor telemetry and try again later.";
+        return records;
+      } catch (error) {
+        count.textContent = "History unavailable";
+        message.textContent = error.message;
+        return [];
+      }
+    }
+
+    async function replayHistoricalReading(hoursAgo) {
+      const records = await loadHistoricalReplay();
+      const message = document.getElementById("historyMessage");
+      document.querySelectorAll("[data-history-hours]").forEach(button => {
+        button.classList.toggle("active", Number(button.dataset.historyHours) === hoursAgo);
+      });
+      if (!records.length) return;
+      const targetTime = Date.now() - hoursAgo * 60 * 60 * 1000;
+      const nearest = records.reduce((best, record) => {
+        const diff = Math.abs(new Date(record.recorded_at).getTime() - targetTime);
+        return !best || diff < best.diff ? { record, diff } : best;
+      }, null);
+      if (!nearest || nearest.diff > 90 * 60 * 1000) {
+        message.textContent = "No recorded reading was found close to T-" + hoursAgo + ". Keep collecting sensor readings; this time point will become available when data exists.";
+        return;
+      }
+      const record = nearest.record;
+      document.getElementById("historyRisk").textContent = record.risk_level || "—";
+      document.getElementById("historyTime").textContent = new Date(record.recorded_at).toLocaleString();
+      document.getElementById("historyRain").textContent = Number(record.rainfall_mm).toFixed(1) + " mm";
+      document.getElementById("historySoil").textContent = (Number(record.soil_moisture) * 100).toFixed(1) + "%";
+      document.getElementById("historyTilt").textContent = Number(record.tilt_deg).toFixed(2) + "°";
+      document.getElementById("historyPressure").textContent = Number(record.pore_pressure_kpa).toFixed(1) + " kPa";
+      const testLabel = record.is_test ? " This was a test/simulated reading." : "";
+      message.textContent = "Showing the closest recorded reading to T-" + hoursAgo + " for " + record.zone_id + "." + testLabel;
     }
 
     async function fetchLiveWeather() {
