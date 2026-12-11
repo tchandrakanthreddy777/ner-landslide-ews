@@ -1,13 +1,19 @@
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from functools import lru_cache
 from io import BytesIO
+import asyncio
+import hmac
+import os
 from pathlib import Path
+import smtplib
+import ssl
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
 import httpx
 import pandas as pd
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -52,6 +58,7 @@ class ModelPredictionPayload(BaseModel):
 
 class TelemetryPayload(BaseModel):
     zone_id: str = Field(..., min_length=1)
+    sensor_id: Optional[str] = Field(default=None, max_length=120)
     # Accept both the dashboard's compact fields and simulator/model feature names.
     rainfall_mm: Optional[float] = Field(default=None, ge=0, le=2000)
     soil_moisture: Optional[float] = Field(default=None, ge=0, le=1)
@@ -131,10 +138,131 @@ MODEL_FEATURES = [
 ]
 MAX_REPORT_PHOTO_BYTES = 5 * 1024 * 1024
 MAX_EVALUATION_CSV_BYTES = 5 * 1024 * 1024
+AUTO_ALERT_COOLDOWN_MINUTES = 15
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _require_secret(provided: Optional[str], env_name: str, purpose: str) -> None:
+    expected = os.getenv(env_name, "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail=f"{purpose} is disabled until {env_name} is configured")
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail=f"Valid {purpose} token required")
+
+
+def _recipients(env_name: str) -> List[str]:
+    return [value.strip() for value in os.getenv(env_name, "").split(",") if value.strip()]
+
+
+def _mail_message(alert: Dict[str, Any], recipient: str) -> EmailMessage:
+    message = EmailMessage()
+    message["Subject"] = f"{alert['risk_level']} landslide risk · {alert['zone_name']}"
+    message["From"] = os.environ["SMTP_FROM"]
+    message["To"] = recipient
+    message.set_content(
+        f"{alert['risk_level']} sensor threshold alert for {alert['zone_name']} ({alert['zone_id']}).\n"
+        f"Location: {alert['lat']}, {alert['lon']}\n"
+        f"District: {alert['district']}, {alert['state']}\n"
+        f"Details: {alert['message']}\n"
+        "This is an automated monitoring alert. Follow official local emergency guidance."
+    )
+    return message
+
+
+def _send_smtp(message: EmailMessage) -> None:
+    host = os.environ["SMTP_HOST"]
+    port = int(os.getenv("SMTP_PORT", "587"))
+    username = os.getenv("SMTP_USERNAME", "")
+    password = os.getenv("SMTP_PASSWORD", "")
+    tls_context = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15, context=tls_context) as server:
+            if username:
+                server.login(username, password)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls(context=tls_context)
+            if username:
+                server.login(username, password)
+            server.send_message(message)
+
+
+def _delivery_event(alert: Dict[str, Any], channel: str, status: str) -> None:
+    alert.setdefault("history", []).append({
+        "event": f"{channel}_{status}",
+        "status": alert.get("status", "ACTIVE"),
+        "timestamp": _utc_now(),
+    })
+
+
+async def _dispatch_alert_notifications(
+    alert_id: str,
+    include_emergency: bool = False,
+    send_contact_channels: bool = True,
+) -> None:
+    alert = next((item for item in ALERTS_DB if item["alert_id"] == alert_id), None)
+    if not alert or alert.get("is_test"):
+        return
+    sms_to = _recipients("ALERT_SMS_TO")
+    twilio_ready = all(os.getenv(key) for key in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER"))
+    sent_channels = alert.setdefault("contact_channels_sent", [])
+    if send_contact_channels and sms_to and twilio_ready and "SMS" not in sent_channels:
+        account = os.environ["TWILIO_ACCOUNT_SID"]
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{account}/Messages.json"
+        body = f"{alert['risk_level']} landslide sensor alert: {alert['zone_name']} ({alert['zone_id']}), {alert['district']}, {alert['state']}. Location {alert['lat']}, {alert['lon']}. Follow official instructions."
+        sms_success = True
+        async with httpx.AsyncClient(timeout=15) as client:
+            for recipient in sms_to:
+                try:
+                    response = await client.post(url, auth=(account, os.environ["TWILIO_AUTH_TOKEN"]), data={"From": os.environ["TWILIO_FROM_NUMBER"], "To": recipient, "Body": body})
+                    response.raise_for_status()
+                    _delivery_event(alert, "SMS", "SUBMITTED")
+                except httpx.HTTPError:
+                    sms_success = False
+                    _delivery_event(alert, "SMS", "FAILED")
+        if sms_success:
+            sent_channels.append("SMS")
+    elif send_contact_channels and "SMS" not in sent_channels:
+        _delivery_event(alert, "SMS", "NOT_CONFIGURED")
+
+    email_to = _recipients("ALERT_EMAIL_TO")
+    smtp_ready = all(os.getenv(key) for key in ("SMTP_HOST", "SMTP_FROM"))
+    if send_contact_channels and email_to and smtp_ready and "EMAIL" not in sent_channels:
+        email_success = True
+        for recipient in email_to:
+            try:
+                message = _mail_message(alert, recipient)
+                await asyncio.to_thread(_send_smtp, message)
+                _delivery_event(alert, "EMAIL", "SUBMITTED")
+            except Exception:
+                email_success = False
+                _delivery_event(alert, "EMAIL", "FAILED")
+        if email_success:
+            sent_channels.append("EMAIL")
+    elif send_contact_channels and "EMAIL" not in sent_channels:
+        _delivery_event(alert, "EMAIL", "NOT_CONFIGURED")
+
+    if include_emergency:
+        webhook = os.getenv("EMERGENCY_WEBHOOK_URL", "").strip()
+        if webhook and not alert.get("emergency_webhook_sent"):
+            headers = {}
+            token = os.getenv("EMERGENCY_WEBHOOK_TOKEN", "")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            try:
+                async with httpx.AsyncClient(timeout=15) as client:
+                    response = await client.post(webhook, headers=headers, json={key: alert.get(key) for key in ("alert_id", "zone_id", "zone_name", "district", "state", "lat", "lon", "risk_level", "message", "verified_at")})
+                    response.raise_for_status()
+                _delivery_event(alert, "EMERGENCY_WEBHOOK", "SUBMITTED")
+                alert["emergency_webhook_sent"] = True
+            except httpx.HTTPError:
+                _delivery_event(alert, "EMERGENCY_WEBHOOK", "FAILED")
+        else:
+            _delivery_event(alert, "EMERGENCY_WEBHOOK", "NOT_CONFIGURED")
 
 
 def _find_zone(zone_id: str) -> Optional[Dict[str, Any]]:
@@ -160,6 +288,8 @@ def _create_alert(
     lon: Optional[float] = None,
     message: Optional[str] = None,
     is_test: bool = False,
+    source: str = "operator",
+    sensor_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     zone = _find_zone(zone_id)
     resolved_district = district or (zone["district"] if zone else "Unknown District")
@@ -183,6 +313,8 @@ def _create_alert(
         "status": "ACTIVE",
         "verified": False,
         "is_test": is_test,
+        "source": source,
+        "sensor_id": sensor_id,
         "message": message
         or f"{'[TEST] ' if is_test else ''}{normalized_risk} landslide alert triggered for {resolved_district}, {resolved_state}",
         "created_at": _utc_now(),
@@ -190,6 +322,28 @@ def _create_alert(
     }
     ALERTS_DB.insert(0, alert)
     return alert
+
+
+def _create_sensor_alert(zone: Dict[str, Any], risk_level: str, sensor_id: Optional[str]) -> tuple[Dict[str, Any], bool]:
+    now = datetime.now(timezone.utc)
+    for existing in ALERTS_DB:
+        if existing.get("zone_id") != zone["zone_id"] or existing.get("source") != "sensor" or existing.get("is_test"):
+            continue
+        age = now - datetime.fromisoformat(existing["created_at"])
+        if existing.get("risk_level") == risk_level and age.total_seconds() < AUTO_ALERT_COOLDOWN_MINUTES * 60:
+            existing["last_observed_at"] = now.isoformat()
+            existing["sensor_id"] = sensor_id or existing.get("sensor_id")
+            return existing, False
+        if existing.get("risk_level") == risk_level and existing.get("status") in {"ACTIVE", "ACKNOWLEDGED", "DISPATCHED"}:
+            existing["last_observed_at"] = now.isoformat()
+            existing["sensor_id"] = sensor_id or existing.get("sensor_id")
+            return existing, False
+    alert = _create_alert(
+        zone_id=zone["zone_id"], risk_level=risk_level, is_test=False,
+        source="sensor", sensor_id=sensor_id,
+        message=f"Automatic sensor threshold crossed: {risk_level} risk; rain {zone.get('rainfall_mm')} mm, tilt {zone.get('tilt_deg')}°. Verify with field conditions.",
+    )
+    return alert, True
 
 
 @app.get("/api/v1/health")
@@ -200,6 +354,18 @@ def api_health() -> Dict[str, Any]:
         "zones_count": len(ZONES_DB),
         "alerts_count": len(ALERTS_DB),
         "timestamp": _utc_now(),
+    }
+
+
+@app.get("/api/v1/notifications/status")
+def notification_status() -> Dict[str, Any]:
+    return {
+        "sms_configured": bool(_recipients("ALERT_SMS_TO") and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN") and os.getenv("TWILIO_FROM_NUMBER")),
+        "email_configured": bool(_recipients("ALERT_EMAIL_TO") and os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM")),
+        "automatic_notifications_enabled": os.getenv("ALERT_AUTO_NOTIFY", "false").lower() == "true",
+        "emergency_webhook_configured": bool(os.getenv("EMERGENCY_WEBHOOK_URL")),
+        "sensor_ingest_secured": bool(os.getenv("SENSOR_INGEST_TOKEN")),
+        "operator_actions_secured": bool(os.getenv("OPERATOR_API_TOKEN")),
     }
 
 
@@ -252,6 +418,8 @@ def get_all_alerts(status: Optional[str] = Query(default=None)) -> List[Dict[str
 
 @app.post("/api/v1/alerts/trigger")
 def trigger_alert(
+    background_tasks: BackgroundTasks,
+    operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token"),
     zone_id: Optional[str] = Query(default=None),
     risk_level: str = Query(default="CRITICAL"),
     district: Optional[str] = Query(default=None),
@@ -261,6 +429,7 @@ def trigger_alert(
     message: Optional[str] = Query(default=None),
     payload: Optional[AlertTriggerPayload] = None,
 ) -> Dict[str, Any]:
+    _require_secret(operator_token, "OPERATOR_API_TOKEN", "operator")
     resolved_zone_id = payload.zone_id if payload else zone_id
     if not resolved_zone_id or not resolved_zone_id.strip():
         raise HTTPException(status_code=422, detail="zone_id is required")
@@ -274,7 +443,10 @@ def trigger_alert(
         lon=payload.lon if payload and payload.lon is not None else lon,
         message=payload.message if payload and payload.message else message,
         is_test=False,
+        source="operator",
     )
+    if os.getenv("ALERT_AUTO_NOTIFY", "false").lower() == "true":
+        background_tasks.add_task(_dispatch_alert_notifications, alert["alert_id"])
     return {"status": "triggered", "alert": alert}
 
 
@@ -294,7 +466,8 @@ def trigger_test_alert(
 
 
 @app.post("/api/v1/alerts/generate")
-def generate_alert(payload: Optional[AlertTriggerPayload] = None) -> Dict[str, Any]:
+def generate_alert(payload: Optional[AlertTriggerPayload] = None, operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token")) -> Dict[str, Any]:
+    _require_secret(operator_token, "OPERATOR_API_TOKEN", "operator")
     zone_id = payload.zone_id if payload else "NER-ML-01"
     risk_level = payload.risk_level if payload else "HIGH"
     alert = _create_alert(zone_id=zone_id, risk_level=risk_level, is_test=False)
@@ -302,7 +475,8 @@ def generate_alert(payload: Optional[AlertTriggerPayload] = None) -> Dict[str, A
 
 
 @app.post("/api/v1/alerts/{alert_id}/verify")
-def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
+def verify_and_dispatch_alert(alert_id: str, background_tasks: BackgroundTasks, operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token")) -> Dict[str, Any]:
+    _require_secret(operator_token, "OPERATOR_API_TOKEN", "operator")
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
             if alert.get("is_test", False):
@@ -315,12 +489,14 @@ def verify_and_dispatch_alert(alert_id: str) -> Dict[str, Any]:
                 "status": alert["status"],
                 "timestamp": alert["verified_at"],
             })
+            background_tasks.add_task(_dispatch_alert_notifications, alert_id, True, True)
             return {"status": "verified_and_dispatched", "alert": alert}
     raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
 
 
 @app.post("/api/v1/alerts/{alert_id}/action")
-def alert_action_route(alert_id: str, body: AlertActionPayload) -> Dict[str, Any]:
+def alert_action_route(alert_id: str, body: AlertActionPayload, operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token")) -> Dict[str, Any]:
+    _require_secret(operator_token, "OPERATOR_API_TOKEN", "operator")
     for alert in ALERTS_DB:
         if alert["alert_id"] == alert_id:
             if alert.get("is_test", False):
@@ -416,7 +592,8 @@ def get_report_photo(report_id: str) -> Response:
 
 
 @app.post("/api/v1/reports/{report_id}/verify")
-def review_report(report_id: str, body: ReportReviewPayload) -> Dict[str, Any]:
+def review_report(report_id: str, body: ReportReviewPayload, operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token")) -> Dict[str, Any]:
+    _require_secret(operator_token, "OPERATOR_API_TOKEN", "operator")
     for report in REPORTS_DB:
         if report["report_id"] == report_id:
             report["status"] = body.status
@@ -519,7 +696,15 @@ async def evaluate_historical_events(file: UploadFile = File(...)) -> Dict[str, 
     }
 
 @app.post("/api/v1/telemetry")
-def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
+def ingest_telemetry(
+    data: TelemetryPayload,
+    background_tasks: BackgroundTasks,
+    sensor_token: Optional[str] = Header(default=None, alias="X-Sensor-Token"),
+) -> Dict[str, Any]:
+    if not data.is_test:
+        _require_secret(sensor_token, "SENSOR_INGEST_TOKEN", "sensor")
+        if not data.sensor_id:
+            raise HTTPException(status_code=422, detail="sensor_id is required for operational telemetry")
     zone = _find_zone(data.zone_id)
     if not zone:
         raise HTTPException(status_code=404, detail=f"Zone '{data.zone_id}' not found")
@@ -527,7 +712,7 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
     # Normalize the model/simulator contract into the dashboard/API contract.
     rainfall_mm = data.rainfall_mm
     if rainfall_mm is None:
-        rainfall_mm = data.rain_24h_mm if data.rain_24h_mm is not None else (data.rain_1h_mm or 0.0)
+        rainfall_mm = data.rain_24h_mm if data.rain_24h_mm is not None else 0.0
     soil_moisture = data.soil_moisture
     if soil_moisture is None:
         soil_moisture = (data.soil_moisture_pct / 100.0) if data.soil_moisture_pct is not None else 0.0
@@ -547,26 +732,36 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
     zone["tilt_deg"] = tilt_deg
     zone["pore_pressure_kpa"] = pore_pressure_kpa
     zone["risk_level"] = computed_risk
+    zone["latest_telemetry"] = {
+        "recorded_at": _utc_now(), "sensor_id": data.sensor_id,
+        "rainfall_mm": rainfall_mm, "soil_moisture": soil_moisture,
+        "tilt_deg": tilt_deg, "pore_pressure_kpa": pore_pressure_kpa,
+        "risk_level": computed_risk, "is_test": data.is_test,
+    }
 
     # Simulator and explicitly marked test readings may update diagnostics but never create
     # an operational alert that can be verified/dispatched or sound the emergency siren.
     alert = None
     if not data.is_test and computed_risk in {"HIGH", "CRITICAL"}:
-        alert = _create_alert(
-            zone_id=data.zone_id,
-            risk_level=computed_risk,
-            message=f"Telemetry threshold exceeded ({rainfall_mm} mm rain, {tilt_deg} deg tilt)",
-        )
+        alert, alert_created = _create_sensor_alert(zone, computed_risk, data.sensor_id)
+        if alert_created and os.getenv("ALERT_AUTO_NOTIFY", "false").lower() == "true":
+            background_tasks.add_task(_dispatch_alert_notifications, alert["alert_id"])
+    else:
+        alert_created = False
 
     # Save the actual sensor reading and calculated risk for historical replay.
     TELEMETRY_HISTORY_DB.append({
         "record_id": f"TEL-{uuid4().hex[:10].upper()}",
         "zone_id": zone["zone_id"],
+        "sensor_id": data.sensor_id,
         "recorded_at": _utc_now(),
         "rainfall_mm": rainfall_mm,
         "soil_moisture": soil_moisture,
         "tilt_deg": tilt_deg,
         "pore_pressure_kpa": pore_pressure_kpa,
+        "rain_1h_mm": data.rain_1h_mm,
+        "rain_24h_mm": data.rain_24h_mm if data.rain_24h_mm is not None else rainfall_mm,
+        "rain_48h_mm": data.rain_48h_mm,
         "risk_level": computed_risk,
         "is_test": data.is_test,
     })
@@ -576,14 +771,19 @@ def ingest_telemetry(data: TelemetryPayload) -> Dict[str, Any]:
         "status": "test_ingested" if data.is_test else "ingested",
         "zone_id": zone["zone_id"],
         "computed_risk": computed_risk,
-        "alert_created": alert is not None,
+        "alert_created": alert_created,
+        "new_alert_created": alert_created,
         "alert": alert,
     }
 
 
 @app.post("/api/v1/sensors/update")
-def update_sensors(data: TelemetryPayload) -> Dict[str, Any]:
-    return ingest_telemetry(data)
+def update_sensors(
+    data: TelemetryPayload,
+    background_tasks: BackgroundTasks,
+    sensor_token: Optional[str] = Header(default=None, alias="X-Sensor-Token"),
+) -> Dict[str, Any]:
+    return ingest_telemetry(data, background_tasks, sensor_token)
 
 
 @app.post("/api/v1/simulate")
@@ -616,4 +816,12 @@ if FRONTEND_DIR.exists():
         if index_file.exists():
             return FileResponse(str(index_file))
         return {"status": "ok", "message": "NER Landslide EWS backend running"}
+
+    @app.get("/sw.js")
+    def serve_service_worker():
+        return FileResponse(
+            str(FRONTEND_DIR / "sw.js"),
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
 

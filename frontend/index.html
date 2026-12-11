@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
   <title>NER AI Landslide Early Warning & Risk Command</title>
+  <link rel="manifest" href="/static/manifest.webmanifest" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     :root {
@@ -58,6 +60,7 @@
       font-size: 0.78rem;
       font-weight: 600;
     }
+    .badge-offline { background: rgba(239, 68, 68, .18); color: #fecaca; border-color: #ef4444; }
     nav {
       display: flex;
       gap: 6px;
@@ -116,9 +119,11 @@
     .driver { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: .78rem; }
     .driver-track { height: 8px; background: #334155; border-radius: 8px; overflow: hidden; }
     .driver-bar { height: 100%; background: var(--accent); }
+    #newAlertToast { position: fixed; top: 12px; right: 12px; z-index: 2000; max-width: min(520px, 90vw); padding: 13px; background: #7f1d1d; border: 2px solid #ef4444; border-radius: 8px; box-shadow: 0 6px 28px #0009; font-weight: 700; }
   </style>
 </head>
 <body>
+  <div id="newAlertToast" class="hidden" role="alert" aria-live="assertive"></div>
   <header>
     <div class="brand">
       <h1>NER AI Landslide Early Warning & Risk Command</h1>
@@ -126,6 +131,7 @@
     </div>
     <div class="controls">
       <span class="badge-live" id="statusBadge">Connecting…</span>
+      <button id="installAppButton" class="hidden" onclick="installOfflineApp()">Install for offline use</button>
       <select id="stateFilter" onchange="applyFilters()">
         <option value="">All 8 NER States</option>
         <option value="Arunachal Pradesh">Arunachal Pradesh</option>
@@ -243,17 +249,23 @@
         <input id="inRain" type="number" step="0.1" placeholder="Rainfall (mm)" value="95" />
         <input id="inTilt" type="number" step="0.1" placeholder="Slope tilt (deg)" value="5.2" />
       </div>
-      <p class="small">Manual readings here are test data. They are marked as test telemetry and cannot create operational alerts.</p>
+      <p class="small">Manual readings here are test data and cannot create operational alerts.</p>
       <button class="btn-accent" onclick="pushTelemetry()">Submit test telemetry (no operational alert)</button>
+      <div class="item"><strong>Selected site monitoring</strong><p id="siteMonitoring" class="small">Waiting for telemetry. A real sensor must send authenticated readings to the API.</p></div>
+      <details><summary>How automatic thresholds work</summary><p class="small">Current prototype rule: HIGH at ≥60 mm 24-hour rain or ≥4° tilt; CRITICAL at ≥100 mm or ≥8° tilt. Only authenticated non-test sensor posts create an operational alert. Calibrate these thresholds with local landslide specialists and sensor baselines before operational use.</p></details>
     </section>
 
     <!-- 4. AUTOMATIC WARNING SYSTEM -->
     <section class="card col-6" data-section="alerts">
       <h2>
         <span>4. Smart Alert Management</span>
-        <button class="btn-crit" onclick="triggerManualAlert()">Trigger Alert Now</button>
+        <button class="btn-crit" onclick="triggerManualAlert()">Create test alert</button>
       </h2>
-      <p class="small">Alert actions are recorded in this prototype. SMS, email, and emergency-service delivery are not connected.</p>
+      <p class="small" id="alertAutomationStatus">Automatic alerts require authenticated non-test readings from a connected slope sensor. This page checks for new alerts every 5 seconds; test readings never create operational alerts.</p>
+      <div class="notice" id="deliveryStatus">Checking SMS and email configuration…</div>
+      <label class="small">Operator token for acknowledging/reviewing alerts (provided by the system administrator)
+        <input id="operatorToken" type="password" autocomplete="off" placeholder="Not stored by this page" />
+      </label>
       <div class="grid-2">
         <select id="alertRisk">
           <option value="CRITICAL">CRITICAL</option>
@@ -279,7 +291,7 @@
         <textarea id="repDesc" rows="2" placeholder="Describe road blockages, cracks, or visible slope changes..." required></textarea>
         <input id="repPhoto" type="file" accept="image/*" />
         <button class="btn-accent" type="submit">Submit / Save Report</button>
-        <p class="small">Reports waiting offline are saved in this browser and sync when a connection returns. GPS needs browser permission. Server records and photos are currently in memory and clear on restart.</p>
+        <p class="small">Offline use: open this page once while online (or install it), then reopen it from the browser/app icon without internet. You can view cached zones/alerts and create GPS/photo reports; reports remain on this device until you reconnect and open the app. New sensor alerts, SMS/email, weather, and uncached map tiles require internet. Cached readings show their last update time.</p>
       </form>
       <div class="list-box" id="reportsList">
         <div class="small">No citizen reports submitted yet.</div>
@@ -339,10 +351,12 @@
     let alerts = [];
     let reports = [];
     let selectedZoneId = FALLBACK_ZONES[0].zone_id;
-    let map, markersLayer, baseLayers = {};
+    let map, markersLayer, baseLayers = {}, lastMapZoneId = null;
     let historyRequestId = 0;
     let reportGps = null;
     let historyRecords = [];
+    let latestTelemetry = null, initialStateLoaded = false, refreshInProgress = false;
+    let installPromptEvent = null;
 
     const MODEL_FIELDS = [
       ["rain_1h_mm", "1h Rainfall (mm)", 8], ["rain_24h_mm", "24h Rainfall (mm)", 95],
@@ -412,10 +426,21 @@
           selectZone(z.zone_id);
         });
       });
+      reports.filter(r => Number.isFinite(Number(r.latitude)) && Number.isFinite(Number(r.longitude))).forEach(r => {
+        const marker = L.circleMarker([Number(r.latitude), Number(r.longitude)], { radius: 7, color: "#7c3aed", fillColor: "#a78bfa", fillOpacity: 0.9 }).addTo(markersLayer);
+        marker.bindPopup(`<strong>Citizen report · ${escapeHtml(r.status || "PENDING_REVIEW")}</strong><br>${escapeHtml(r.created_at || "")}<br>${escapeHtml(r.description || "")}`);
+      });
+      alerts.filter(a => a.lat != null && a.lon != null && !a.is_test && !["RESOLVED", "DISMISSED"].includes(a.status)).forEach(a => {
+        const marker = L.circleMarker([Number(a.lat), Number(a.lon)], { radius: 11, color: "#fff", weight: 2, fillColor: "#ef4444", fillOpacity: 0.95 }).addTo(markersLayer);
+        marker.bindPopup(`<strong>Sensor alert · ${escapeHtml(a.risk_level)}</strong><br>${escapeHtml(a.zone_name)}<br>${escapeHtml(a.message)}`);
+      });
 
       const active = zones.find(z => z.zone_id === selectedZoneId) || filtered[0] || zones[0];
       if (active) {
-        map.setView([active.lat, active.lon], 7);
+        if (lastMapZoneId !== active.zone_id) {
+          map.setView([active.lat, active.lon], 7);
+          lastMapZoneId = active.zone_id;
+        }
         const pill = document.getElementById("aiRiskPill");
         pill.textContent = "NOT SCORED";
         pill.className = "risk-pill pill-MODERATE";
@@ -429,6 +454,11 @@
         document.getElementById("sRain").textContent = `${rain} mm`;
         document.getElementById("sSoil").textContent = `${(soil * 100).toFixed(0)}%`;
         document.getElementById("sTilt").textContent = active.tilt_deg == null ? "—" : `${Number(active.tilt_deg).toFixed(2)}°`;
+        const reportCount = reports.filter(item => item.zone_id === active.zone_id).length;
+        const telemetryAgeMinutes = latestTelemetry ? (Date.now() - new Date(latestTelemetry.recorded_at).getTime()) / 60000 : Infinity;
+        document.getElementById("siteMonitoring").textContent = latestTelemetry?.zone_id === active.zone_id
+          ? `${telemetryAgeMinutes > 15 ? "STALE (>15 min) · " : "RECENT · "}Sensor ${latestTelemetry.sensor_id || "ID unavailable"} · ${latestTelemetry.risk_level} · rain ${Number(latestTelemetry.rainfall_mm).toFixed(1)} mm · soil ${(Number(latestTelemetry.soil_moisture) * 100).toFixed(0)}% · tilt ${Number(latestTelemetry.tilt_deg).toFixed(2)}° · last reading ${new Date(latestTelemetry.recorded_at).toLocaleString()}${latestTelemetry.is_test ? " · TEST DATA" : ""} · ${reportCount} citizen report(s).`
+          : `No telemetry found for ${active.zone_id} in the last 7 days. ${reportCount} citizen report(s). Zone values shown on the map are sample/backend seed data.`;
       }
 
       const alertsBox = document.getElementById("alertsList");
@@ -437,7 +467,7 @@
             <div class="item">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>${escapeHtml(a.zone_id)} • <span class="risk-pill pill-${escapeHtml(a.risk_level)}">${escapeHtml(a.risk_level)}</span> • ${escapeHtml(a.status)}${a.is_test ? " • TEST" : ""}</strong>
-                ${!a.is_test && !["RESOLVED", "DISMISSED"].includes(a.status) ? `<span><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','ACKNOWLEDGE')">Acknowledge</button> <button onclick="verifyAlert('${escapeHtml(a.alert_id)}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','RESOLVE')">Resolve</button></span>` : ""}
+                ${!a.is_test && !["RESOLVED", "DISMISSED"].includes(a.status) ? `<span><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','ACKNOWLEDGE')">Acknowledge</button> <button onclick="verifyAlert('${escapeHtml(a.alert_id)}')">${a.verified ? "Verified ✓" : "Verify & Notify"}</button><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','RESOLVE')">Resolve</button></span>` : ""}
               </div>
               <div class="small" style="margin-top:4px;">${escapeHtml(a.message)}</div>
               <details><summary>Notification history (${(a.history || []).length})</summary>${(a.history || []).map(h => `<div class="small">${escapeHtml(h.timestamp)} · ${escapeHtml(h.event)} · ${escapeHtml(h.status)}</div>`).join("")}</details>
@@ -471,6 +501,9 @@
     function renderMap() { renderAll(); }
 
     async function loadBackendState() {
+      if (refreshInProgress) return;
+      refreshInProgress = true;
+      const previousIds = new Set(alerts.map(alert => alert.alert_id));
       try {
         const [zRes, aRes, rRes] = await Promise.all([
           fetch("/api/v1/zones"),
@@ -494,11 +527,42 @@
           const apiReports = await rRes.json();
           if (Array.isArray(apiReports)) reports = apiReports;
         }
-        document.getElementById("statusBadge").textContent = "Backend connected • data source varies";
+        try {
+          const historyResponse = await fetch(`/api/v1/telemetry/history?zone_id=${encodeURIComponent(selectedZoneId)}&hours=168&limit=1`);
+          if (historyResponse.ok) latestTelemetry = (await historyResponse.json()).at(-1) || null;
+        } catch (_) {}
+        localStorage.setItem("ner-ews-last-state", JSON.stringify({ zones, alerts, reports, latestTelemetry, saved_at: new Date().toISOString() }));
+        setConnectionBadge("ONLINE · refreshed " + new Date().toLocaleTimeString(), false);
+        const newAlert = initialStateLoaded && alerts.find(alert => !previousIds.has(alert.alert_id) && !alert.is_test);
+        if (newAlert) showNewAlert(newAlert);
+        initialStateLoaded = true;
       } catch (_) {
-        document.getElementById("statusBadge").textContent = "Offline • sample zones only";
+        try {
+          const cached = JSON.parse(localStorage.getItem("ner-ews-last-state") || "null");
+          if (cached) {
+            zones = cached.zones || zones; alerts = cached.alerts || []; reports = cached.reports || [];
+            latestTelemetry = cached.latestTelemetry || null;
+            setConnectionBadge(`OFFLINE · saved ${new Date(cached.saved_at).toLocaleString()}`, true);
+          } else setConnectionBadge("OFFLINE · sample zones only", true);
+        } catch (_) { setConnectionBadge("OFFLINE · sample zones only", true); }
+      } finally {
+        renderAll();
+        refreshInProgress = false;
+        initialStateLoaded = true;
       }
-      renderAll();
+    }
+
+    function showNewAlert(alert) {
+      const toast = document.getElementById("newAlertToast");
+      toast.textContent = `NEW ${alert.risk_level} ALERT · ${alert.zone_name || alert.zone_id} · ${alert.message}`;
+      toast.classList.remove("hidden");
+      setTimeout(() => toast.classList.add("hidden"), 12000);
+    }
+
+    function setConnectionBadge(message, offline) {
+      const badge = document.getElementById("statusBadge");
+      badge.textContent = message;
+      badge.classList.toggle("badge-offline", offline);
     }
 
     function selectZone(id) {
@@ -556,28 +620,50 @@
       const risk = document.getElementById("alertRisk").value;
       const msg = document.getElementById("alertMsg").value;
       const params = new URLSearchParams({ zone_id: selectedZoneId, risk_level: risk });
-      if (msg.trim()) params.set("message", msg.trim());
+      if (msg.trim()) params.set("message", "[TEST] " + msg.trim());
       try {
-        await fetch(`/api/v1/alerts/trigger?${params.toString()}`, { method: "POST" });
+        await fetch(`/api/v1/alerts/test?${params.toString()}`, { method: "POST" });
         document.getElementById("alertMsg").value = "";
       } catch (_) {}
       await loadBackendState();
     }
 
+    function operatorHeaders() {
+      const token = document.getElementById("operatorToken").value.trim();
+      return token ? { "X-Operator-Token": token } : {};
+    }
+
+    async function loadNotificationStatus() {
+      const box = document.getElementById("deliveryStatus");
+      try {
+        const response = await fetch("/api/v1/notifications/status", { cache: "no-store" });
+        const status = await response.json();
+        if (!response.ok) throw new Error("Configuration status unavailable");
+        const channels = [status.sms_configured ? "SMS ready" : "SMS not configured", status.email_configured ? "Email ready" : "Email not configured"];
+        const auto = status.automatic_notifications_enabled ? "Automatic delivery enabled" : "Automatic delivery disabled";
+        const sensors = status.sensor_ingest_secured ? "Sensor token configured" : "No sensor token yet; operational sensor posts are blocked";
+        box.textContent = `${channels.join(" · ")} · ${auto} · ${sensors} · ${status.emergency_webhook_configured ? "Emergency webhook configured (operator verification required)" : "No emergency-agency webhook configured"}`;
+        document.getElementById("alertAutomationStatus").textContent = status.sensor_ingest_secured
+          ? "Connected sensor readings are evaluated automatically; this page refreshes every 5 seconds. Test readings never create operational alerts."
+          : "Alerts can appear automatically once a sensor gateway sends authenticated readings. The demo button creates test alerts only; no real sensor gateway is configured yet.";
+      } catch (_) { box.textContent = "Offline: alert delivery settings unavailable; this device cannot send messages while disconnected."; }
+    }
+
     async function verifyAlert(alertId) {
       try {
-        await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST" });
-      } catch (_) {}
+        const response = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/verify`, { method: "POST", headers: operatorHeaders() });
+        if (!response.ok) throw new Error((await response.json()).detail || "Operator token required to verify and dispatch");
+      } catch (error) { alert(error.message); }
       await loadBackendState();
     }
 
     async function actOnAlert(alertId, action) {
       try {
         const response = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/action`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", ...operatorHeaders() },
           body: JSON.stringify({ action })
         });
-        if (!response.ok) throw new Error("Alert action failed");
+        if (!response.ok) throw new Error((await response.json()).detail || "Alert action failed");
         await loadBackendState();
       } catch (error) { alert(error.message); }
     }
@@ -585,10 +671,10 @@
     async function reviewCitizenReport(reportId, status) {
       try {
         const response = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/verify`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", ...operatorHeaders() },
           body: JSON.stringify({ status })
         });
-        if (!response.ok) throw new Error("Report review failed");
+        if (!response.ok) throw new Error((await response.json()).detail || "Report review failed");
         await loadBackendState();
       } catch (error) { alert(error.message); }
     }
@@ -809,6 +895,9 @@
     async function submitCitizenReport(e) {
       e.preventDefault();
       const fileInput = document.getElementById("repPhoto");
+      if (fileInput.files?.[0] && fileInput.files[0].size > 5 * 1024 * 1024) {
+        alert("Choose a photo smaller than 5 MB."); return;
+      }
       const queued = {
         queue_id: crypto.randomUUID(), client_report_id: "local-" + crypto.randomUUID(), zone_id: selectedZoneId,
         reporter_name: document.getElementById("repName").value,
@@ -867,7 +956,26 @@
     initMap();
     initModelInputs();
     loadBackendState().then(syncOfflineReports);
+    loadNotificationStatus();
+    setInterval(() => { if (!document.hidden) loadBackendState(); }, 5000);
+    setInterval(() => { if (!document.hidden) loadNotificationStatus(); }, 60000);
     window.addEventListener("online", syncOfflineReports);
+    window.addEventListener("online", loadBackendState);
+    window.addEventListener("online", loadNotificationStatus);
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault(); installPromptEvent = event;
+      document.getElementById("installAppButton").classList.remove("hidden");
+    });
+    async function installOfflineApp() {
+      if (!installPromptEvent) return;
+      installPromptEvent.prompt();
+      await installPromptEvent.userChoice;
+      installPromptEvent = null;
+      document.getElementById("installAppButton").classList.add("hidden");
+    }
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if (!navigator.onLine) setConnectionBadge("OFFLINE · cached data only", true);
+    window.addEventListener("offline", () => setConnectionBadge("OFFLINE · cached data only", true));
   </script>
   <script src="/static/siren.js"></script>
 </body>

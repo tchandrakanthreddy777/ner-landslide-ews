@@ -1,0 +1,14 @@
+{
+  "name": "NER Landslide Early Warning",
+  "short_name": "NER EWS",
+  "description": "Landslide monitoring dashboard with offline citizen reporting",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
+
