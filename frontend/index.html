@@ -197,7 +197,7 @@
     <!-- 7. HISTORICAL LANDSLIDE REPLAY -->
     <section class="card col-12" data-section="history">
       <h2><span>7. Historical Landslide Replay</span><span class="small" id="historyCount">No readings loaded</span></h2>
-      <p class="small">Replay recorded sensor readings for the selected zone. A time point is shown only when a real reading exists near that time.</p>
+      <p class="small">Replay recorded telemetry for the selected zone. A time point appears only when a recorded reading exists near that time; this is not a verified landslide-event archive. History is held in memory and clears when the service restarts.</p>
       <div class="history-controls">
         <button type="button" data-history-hours="24" onclick="replayHistoricalReading(24)">T-24</button>
         <button type="button" data-history-hours="12" onclick="replayHistoricalReading(12)">T-12</button>
@@ -232,7 +232,8 @@
         <input id="inRain" type="number" step="0.1" placeholder="Rainfall (mm)" value="95" />
         <input id="inTilt" type="number" step="0.1" placeholder="Slope tilt (deg)" value="5.2" />
       </div>
-      <button class="btn-accent" onclick="pushTelemetry()">Push Sensor Telemetry & Evaluate Risk</button>
+      <p class="small">Manual readings here are test data. They are marked as test telemetry and cannot create operational alerts.</p>
+      <button class="btn-accent" onclick="pushTelemetry()">Submit test telemetry (no operational alert)</button>
     </section>
 
     <!-- 4. AUTOMATIC WARNING SYSTEM -->
@@ -312,6 +313,7 @@
     let reports = [];
     let selectedZoneId = FALLBACK_ZONES[0].zone_id;
     let map, markersLayer;
+    let historyRequestId = 0;
 
     function initMap() {
       map = L.map("map").setView([25.6, 92.2], 6);
@@ -341,6 +343,7 @@
       sel.innerHTML = filtered.map(z => `<option value="${z.zone_id}">${z.zone_id} — ${z.name} (${z.state})</option>`).join("");
       if (!filtered.some(z => z.zone_id === selectedZoneId) && filtered.length) {
         selectedZoneId = filtered[0].zone_id;
+        resetHistoryForZone(selectedZoneId);
       }
       sel.value = selectedZoneId;
 
@@ -355,8 +358,7 @@
         }).addTo(markersLayer);
         marker.bindPopup(`<strong>${z.name}</strong><br>${z.district}, ${z.state}<br>Risk: <b>${z.risk_level}</b> • Rain: ${z.rainfall_mm} mm`);
         marker.on("click", () => {
-          selectedZoneId = z.zone_id;
-          renderAll();
+          selectZone(z.zone_id);
         });
       });
 
@@ -448,7 +450,16 @@
 
     function selectZone(id) {
       selectedZoneId = id;
+      resetHistoryForZone(id);
       renderAll();
+    }
+
+    function resetHistoryForZone(id) {
+      historyRequestId++;
+      clearHistoricalReading();
+      document.getElementById("historyCount").textContent = "No readings loaded";
+      document.getElementById("historyMessage").textContent = "Zone changed. Select a time point to load recorded history for " + id + ".";
+      document.querySelectorAll("[data-history-hours]").forEach(button => button.classList.remove("active"));
     }
 
     function applyFilters() {
@@ -512,42 +523,57 @@
         await fetch("/api/v1/telemetry", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ zone_id: selectedZoneId, rainfall_mm: rain, soil_moisture: 0.82, tilt_deg: tilt })
+          body: JSON.stringify({ zone_id: selectedZoneId, rainfall_mm: rain, soil_moisture: 0.82, tilt_deg: tilt, is_test: true })
         });
       } catch (_) {}
       await loadBackendState();
     }
 
     async function loadHistoricalReplay() {
+      const requestId = ++historyRequestId;
+      const requestedZoneId = selectedZoneId;
       const message = document.getElementById("historyMessage");
       const count = document.getElementById("historyCount");
+      clearHistoricalReading();
+      count.textContent = "Loading history…";
       message.textContent = "Loading recorded telemetry...";
       try {
-        const url = "/api/v1/telemetry/history?zone_id=" + encodeURIComponent(selectedZoneId) + "&hours=24&limit=2000";
+        const url = "/api/v1/telemetry/history?zone_id=" + encodeURIComponent(requestedZoneId) + "&hours=26&limit=2000";
         const response = await fetch(url);
+        if (requestId !== historyRequestId || requestedZoneId !== selectedZoneId) return null;
         if (!response.ok) {
           const detail = await response.json().catch(() => ({}));
           throw new Error(detail.detail || "Unable to load historical telemetry");
         }
         const records = await response.json();
-        count.textContent = records.length + " recorded reading(s) • " + selectedZoneId;
+        if (requestId !== historyRequestId || requestedZoneId !== selectedZoneId) return null;
+        count.textContent = records.length + " recorded reading(s) • " + requestedZoneId;
         message.textContent = records.length
-          ? "History loaded. Choose T-24, T-12, T-6, T-3 or T-1 to replay the nearest real reading."
-          : "No readings have been recorded for this zone in the last 24 hours. Submit sensor telemetry and try again later.";
+          ? "History loaded. Choose T-24, T-12, T-6, T-3 or T-1 to replay the nearest recorded reading."
+          : "No readings have been recorded for this zone in the last 26 hours. Submit telemetry and try again later.";
         return records;
       } catch (error) {
+        if (requestId !== historyRequestId || requestedZoneId !== selectedZoneId) return null;
         count.textContent = "History unavailable";
         message.textContent = error.message;
         return [];
       }
     }
 
+    function clearHistoricalReading() {
+      ["historyRisk", "historyTime", "historyRain", "historySoil", "historyTilt", "historyPressure"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = "—";
+      });
+    }
+
     async function replayHistoricalReading(hoursAgo) {
-      const records = await loadHistoricalReplay();
-      const message = document.getElementById("historyMessage");
       document.querySelectorAll("[data-history-hours]").forEach(button => {
         button.classList.toggle("active", Number(button.dataset.historyHours) === hoursAgo);
       });
+      const records = await loadHistoricalReplay();
+      if (records === null) return;
+      const message = document.getElementById("historyMessage");
       if (!records.length) return;
       const targetTime = Date.now() - hoursAgo * 60 * 60 * 1000;
       const nearest = records.reduce((best, record) => {
@@ -620,3 +646,4 @@
   <script src="/static/siren.js"></script>
 </body>
 </html>
+
