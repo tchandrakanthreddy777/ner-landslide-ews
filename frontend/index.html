@@ -112,16 +112,20 @@
     .history-controls { display: flex; flex-wrap: wrap; gap: 8px; }
     .history-controls button.active { border-color: var(--accent); color: var(--accent); background: #0c4a6e; }
     .history-status { padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+    .notice { padding: 9px 11px; border: 1px solid #a16207; background: #422006; color: #fde68a; border-radius: 8px; font-size: .8rem; }
+    .driver { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: .78rem; }
+    .driver-track { height: 8px; background: #334155; border-radius: 8px; overflow: hidden; }
+    .driver-bar { height: 100%; background: var(--accent); }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
       <h1>NER AI Landslide Early Warning & Risk Command</h1>
-      <p>8 North Eastern States • Live Risk Map, Smart Sensors, AI Engine, Auto Alerts, Citizen Reports & Control Room</p>
+      <p>Prototype dashboard • sample zones, recorded telemetry, model and integrations have status labels</p>
     </div>
     <div class="controls">
-      <span class="badge-live" id="statusBadge">Online • Live Sync</span>
+      <span class="badge-live" id="statusBadge">Connecting…</span>
       <select id="stateFilter" onchange="applyFilters()">
         <option value="">All 8 NER States</option>
         <option value="Arunachal Pradesh">Arunachal Pradesh</option>
@@ -140,63 +144,69 @@
 
   <nav>
     <button class="tab-btn active" data-tab="all" onclick="switchTab('all', this)">All Modules</button>
-    <button class="tab-btn" data-tab="map" onclick="switchTab('map', this)">1. Live NER Risk Map</button>
-    <button class="tab-btn" data-tab="sensors" onclick="switchTab('sensors', this)">2. Smart Sensor Monitoring</button>
-    <button class="tab-btn" data-tab="history" onclick="switchTab('history', this)">7. Historical Replay</button>
-    <button class="tab-btn" data-tab="ai" onclick="switchTab('ai', this)">3. AI Risk Prediction</button>
-    <button class="tab-btn" data-tab="alerts" onclick="switchTab('alerts', this)">4. Automatic Warning System</button>
-    <button class="tab-btn" data-tab="reports" onclick="switchTab('reports', this)">5. Citizen Reporting</button>
-    <button class="tab-btn" data-tab="control" onclick="switchTab('control', this)">6. Control Room</button>
+    <button class="tab-btn" data-tab="history" onclick="switchTab('history', this)">1. Historical Replay</button>
+    <button class="tab-btn" data-tab="ai" onclick="switchTab('ai', this)">2. AI Explainability</button>
+    <button class="tab-btn" data-tab="map" onclick="switchTab('map', this)">3. Advanced GIS Map</button>
+    <button class="tab-btn" data-tab="alerts" onclick="switchTab('alerts', this)">4. Alert Management</button>
+    <button class="tab-btn" data-tab="reports" onclick="switchTab('reports', this)">5–6. Citizen Reports & Offline Mode</button>
+    <button class="tab-btn" data-tab="control" onclick="switchTab('control', this)">Control Room</button>
+    <button class="tab-btn" data-tab="evaluation" onclick="switchTab('evaluation', this)">7. Model Evaluation</button>
   </nav>
 
   <main class="container">
     <!-- 1. LIVE NER RISK MAP -->
     <section class="card col-7" data-section="map">
       <h2>
-        <span>1. Live NER Risk Map (8 States, Corridors & Villages)</span>
+        <span>3. Advanced GIS Map • sample zones</span>
         <select id="zoneSelect" onchange="selectZone(this.value)"></select>
       </h2>
       <div id="map"></div>
+      <div class="controls"><label class="small">Basemap <select id="mapStyle" onchange="setMapStyle(this.value)"><option value="street">Street</option><option value="satellite">Satellite imagery</option></select></label>
+      <label class="small"><input id="rainLayerToggle" type="checkbox" onchange="renderMap()" /> Show zone rainfall markers</label></div>
+      <p class="small">Satellite imagery is a third-party basemap. Rainfall markers use the displayed zone readings; no official village, road-closure, or live rainfall-overlay dataset is connected.</p>
       <div class="legend">
         <span><i class="dot crit"></i>Critical</span>
         <span><i class="dot high"></i>High</span>
         <span><i class="dot mod"></i>Moderate</span>
         <span><i class="dot low"></i>Low</span>
-        <span id="corridorInfo" class="small">Click any marker to inspect risk score, road connectivity, and vulnerable villages.</span>
+        <span id="corridorInfo" class="small">Markers show prototype zone records only; map context is not field verified.</span>
       </div>
     </section>
 
     <!-- 3. AI RISK PREDICTION & EXPLANATION -->
     <section class="card col-5" data-section="ai">
       <h2>
-        <span>3. AI Risk Prediction & Explanation</span>
-        <span id="aiRiskPill" class="risk-pill pill-HIGH">HIGH</span>
+        <span>2. AI Explainability</span>
+        <span id="aiRiskPill" class="risk-pill pill-MODERATE">NOT SCORED</span>
       </h2>
       <div class="grid-2">
         <div class="metric">
           <div class="label">AI Risk Score (0–100)</div>
-          <div class="val" id="aiScore">82 / 100</div>
+          <div class="val" id="aiScore">—</div>
         </div>
         <div class="metric">
           <div class="label">Danger Window</div>
-          <div class="val" id="aiWindow">Next 6–12 hrs</div>
+          <div class="val" id="aiWindow">Not available</div>
         </div>
       </div>
       <div class="item">
         <strong>Why Classified:</strong>
         <p id="aiExplanation" class="small" style="margin-top:4px;">
-          Sustained high rainfall and elevated soil saturation on steep hillslope corridor.
+          Submit a complete test feature set to request an explanation from the prototype model.
         </p>
       </div>
       <div class="item">
-        <strong>Vulnerable Villages & Road Status:</strong>
+        <strong>Map context:</strong>
         <p id="zoneImpact" class="small" style="margin-top:4px;"></p>
       </div>
+      <div class="notice">Prototype model trained on generated synthetic labels only. Its score is not a verified warning or a field validated prediction.</div>
+      <details><summary>Enter model features (test only)</summary><div class="grid-2" id="modelInputs"></div><button type="button" class="btn-accent" onclick="runModelExplanation()">Explain test input</button></details>
+      <div id="modelDrivers" class="small">No model explanation requested.</div>
     </section>
 
     <!-- 7. HISTORICAL LANDSLIDE REPLAY -->
     <section class="card col-12" data-section="history">
-      <h2><span>7. Historical Landslide Replay</span><span class="small" id="historyCount">No readings loaded</span></h2>
+      <h2><span>1. Historical Landslide Replay</span><span class="small" id="historyCount">No readings loaded</span></h2>
       <p class="small">Replay recorded telemetry for the selected zone. A time point appears only when a recorded reading exists near that time; this is not a verified landslide-event archive. History is held in memory and clears when the service restarts.</p>
       <div class="history-controls">
         <button type="button" data-history-hours="24" onclick="replayHistoricalReading(24)">T-24</button>
@@ -207,6 +217,7 @@
         <button type="button" class="btn-accent" onclick="loadHistoricalReplay()">Refresh History</button>
       </div>
       <div class="history-status" id="historyMessage" aria-live="polite">Select a time point to load recorded history for this zone.</div>
+      <canvas id="historyChart" width="900" height="170" aria-label="Recorded risk timeline"></canvas>
       <div class="grid-2">
         <div class="metric"><div class="label">Recorded Risk</div><div class="val" id="historyRisk">—</div></div>
         <div class="metric"><div class="label">Recorded At</div><div class="val" id="historyTime" style="font-size:0.9rem;">—</div></div>
@@ -219,7 +230,7 @@
     <!-- 2. SMART SENSOR MONITORING -->
     <section class="card col-6" data-section="sensors">
       <h2>
-        <span>2. Smart Sensor Monitoring</span>
+        <span>Smart Sensor Monitoring</span>
         <button onclick="fetchLiveWeather()">Sync Open-Meteo</button>
       </h2>
       <div class="grid-2">
@@ -239,9 +250,10 @@
     <!-- 4. AUTOMATIC WARNING SYSTEM -->
     <section class="card col-6" data-section="alerts">
       <h2>
-        <span>4. Automatic Warning System</span>
+        <span>4. Smart Alert Management</span>
         <button class="btn-crit" onclick="triggerManualAlert()">Trigger Alert Now</button>
       </h2>
+      <p class="small">Alert actions are recorded in this prototype. SMS, email, and emergency-service delivery are not connected.</p>
       <div class="grid-2">
         <select id="alertRisk">
           <option value="CRITICAL">CRITICAL</option>
@@ -257,24 +269,39 @@
 
     <!-- 5. CITIZEN REPORTING -->
     <section class="card col-6" data-section="reports">
-      <h2><span>5. Citizen Reporting (Photos, Location & Verification)</span></h2>
+      <h2><span>5. Citizen Report Verification & 6. Offline Mode</span></h2>
       <form id="reportForm" onsubmit="submitCitizenReport(event)" style="display:flex;flex-direction:column;gap:8px;">
         <div class="grid-2">
           <input id="repName" type="text" placeholder="Reporter name" value="Field Volunteer" required />
           <input id="repLocation" type="text" placeholder="Village / Road / Landmark" value="Sohra NH-206 Slope" required />
         </div>
+        <div class="controls"><button type="button" onclick="captureReportLocation()">Use GPS location</button><span class="small" id="gpsStatus">Location is optional</span></div>
         <textarea id="repDesc" rows="2" placeholder="Describe road blockages, cracks, or visible slope changes..." required></textarea>
         <input id="repPhoto" type="file" accept="image/*" />
-        <button class="btn-accent" type="submit">Submit Citizen Report</button>
+        <button class="btn-accent" type="submit">Submit / Save Report</button>
+        <p class="small">Reports waiting offline are saved in this browser and sync when a connection returns. GPS needs browser permission. Server records and photos are currently in memory and clear on restart.</p>
       </form>
       <div class="list-box" id="reportsList">
         <div class="small">No citizen reports submitted yet.</div>
       </div>
     </section>
 
+    <section class="card col-12" data-section="evaluation">
+      <h2><span>7. Model Evaluation</span></h2>
+      <div class="notice">Current Precision, Recall and PR-AUC use generated synthetic holdout data. Historical validation requires a trusted CSV with observed event labels.</div>
+      <button class="btn-accent" type="button" onclick="loadModelEvaluation()">Load synthetic holdout metrics</button>
+      <div class="grid-2" id="evaluationMetrics"></div>
+      <form id="evaluationForm" onsubmit="uploadHistoricalEvaluation(event)">
+        <label class="small">Historical labeled events CSV (11 model feature columns plus landslide_occurred 0/1)</label>
+        <input type="file" id="evaluationCsv" accept=".csv,text/csv" required />
+        <button type="submit">Evaluate uploaded CSV in memory</button>
+      </form>
+      <div class="small" id="evaluationMessage" aria-live="polite">No historical dataset has been evaluated.</div>
+    </section>
+
     <!-- 6. DISASTER MANAGEMENT CONTROL ROOM -->
     <section class="card col-6" data-section="control">
-      <h2><span>6. Disaster Management Control Room</span></h2>
+      <h2><span>Disaster Management Control Room</span></h2>
       <div class="grid-2">
         <div class="metric"><div class="label">Critical / High Zones</div><div class="val" id="crHighCount">0</div></div>
         <div class="metric"><div class="label">Active / Dispatched Alerts</div><div class="val" id="crAlertCount">0</div></div>
@@ -286,7 +313,7 @@
               <th>Zone</th>
               <th>State / District</th>
               <th>Risk</th>
-              <th>Road & Priority</th>
+              <th>Map context</th>
             </tr>
           </thead>
           <tbody id="controlTableBody"></tbody>
@@ -298,29 +325,52 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const FALLBACK_ZONES = [
-      { zone_id: "NER-ML-01", name: "East Khasi Hills Escarpment", district: "East Khasi Hills", state: "Meghalaya", lat: 25.5788, lon: 91.8933, risk_level: "HIGH", rainfall_mm: 84.5, soil_moisture: 0.78, road: "NH-206 (Caution)", villages: "Sohra, Laitlyngkot" },
-      { zone_id: "NER-SK-01", name: "Gangtok Slope Sector", district: "Gangtok", state: "Sikkim", lat: 27.3389, lon: 88.6065, risk_level: "MODERATE", rainfall_mm: 52.0, soil_moisture: 0.64, road: "NH-10 (Open)", villages: "Tadong, Ranipool" },
-      { zone_id: "NER-AS-01", name: "Haflong Hill Corridor", district: "Dima Hasao", state: "Assam", lat: 25.1700, lon: 93.0175, risk_level: "MODERATE", rainfall_mm: 46.2, soil_moisture: 0.61, road: "NH-27 / Hill Route", villages: "Haflong Town, Maibang" },
-      { zone_id: "NER-AR-01", name: "Tawang Mountain Pass", district: "Tawang", state: "Arunachal Pradesh", lat: 27.5861, lon: 91.8594, risk_level: "LOW", rainfall_mm: 28.4, soil_moisture: 0.52, road: "NH-13 (Clear)", villages: "Bomdila Approach, Jang" },
-      { zone_id: "NER-NL-01", name: "Kohima Ridge Sector", district: "Kohima", state: "Nagaland", lat: 25.6751, lon: 94.1086, risk_level: "HIGH", rainfall_mm: 76.0, soil_moisture: 0.74, road: "NH-2 (Watch)", villages: "Jotsoma, Zubza" },
-      { zone_id: "NER-MN-01", name: "Senapati Highway Slope", district: "Senapati", state: "Manipur", lat: 25.2700, lon: 94.0200, risk_level: "MODERATE", rainfall_mm: 49.5, soil_moisture: 0.63, road: "NH-2 (Watch)", villages: "Maram, Karong" },
-      { zone_id: "NER-MZ-01", name: "Aizawl Western Escarpment", district: "Aizawl", state: "Mizoram", lat: 23.7271, lon: 92.7176, risk_level: "HIGH", rainfall_mm: 81.0, soil_moisture: 0.76, road: "NH-54 (Caution)", villages: "Chanmari, Dawrpui" },
-      { zone_id: "NER-TR-01", name: "Jampui Hills Sector", district: "North Tripura", state: "Tripura", lat: 23.9600, lon: 92.2700, risk_level: "LOW", rainfall_mm: 31.0, soil_moisture: 0.55, road: "SH-45 (Open)", villages: "Vanghmun, Phuldungsei" }
+      { zone_id: "NER-ML-01", name: "East Khasi Hills Escarpment", district: "East Khasi Hills", state: "Meghalaya", lat: 25.5788, lon: 91.8933, risk_level: "HIGH", rainfall_mm: 84.5, soil_moisture: 0.78 },
+      { zone_id: "NER-SK-01", name: "Gangtok Slope Sector", district: "Gangtok", state: "Sikkim", lat: 27.3389, lon: 88.6065, risk_level: "MODERATE", rainfall_mm: 52.0, soil_moisture: 0.64 },
+      { zone_id: "NER-AS-01", name: "Haflong Hill Corridor", district: "Dima Hasao", state: "Assam", lat: 25.1700, lon: 93.0175, risk_level: "MODERATE", rainfall_mm: 46.2, soil_moisture: 0.61 },
+      { zone_id: "NER-AR-01", name: "Tawang Mountain Pass", district: "Tawang", state: "Arunachal Pradesh", lat: 27.5861, lon: 91.8594, risk_level: "LOW", rainfall_mm: 28.4, soil_moisture: 0.52 },
+      { zone_id: "NER-NL-01", name: "Kohima Ridge Sector", district: "Kohima", state: "Nagaland", lat: 25.6751, lon: 94.1086, risk_level: "HIGH", rainfall_mm: 76.0, soil_moisture: 0.74 },
+      { zone_id: "NER-MN-01", name: "Senapati Highway Slope", district: "Senapati", state: "Manipur", lat: 25.2700, lon: 94.0200, risk_level: "MODERATE", rainfall_mm: 49.5, soil_moisture: 0.63 },
+      { zone_id: "NER-MZ-01", name: "Aizawl Western Escarpment", district: "Aizawl", state: "Mizoram", lat: 23.7271, lon: 92.7176, risk_level: "HIGH", rainfall_mm: 81.0, soil_moisture: 0.76 },
+      { zone_id: "NER-TR-01", name: "Jampui Hills Sector", district: "North Tripura", state: "Tripura", lat: 23.9600, lon: 92.2700, risk_level: "LOW", rainfall_mm: 31.0, soil_moisture: 0.55 }
     ];
 
     let zones = [...FALLBACK_ZONES];
     let alerts = [];
     let reports = [];
     let selectedZoneId = FALLBACK_ZONES[0].zone_id;
-    let map, markersLayer;
+    let map, markersLayer, baseLayers = {};
     let historyRequestId = 0;
+    let reportGps = null;
+    let historyRecords = [];
+
+    const MODEL_FIELDS = [
+      ["rain_1h_mm", "1h Rainfall (mm)", 8], ["rain_24h_mm", "24h Rainfall (mm)", 95],
+      ["rain_48h_mm", "48h Rainfall (mm)", 150], ["soil_moisture_pct", "Soil Moisture (%)", 78],
+      ["soil_moisture_delta_3h", "3h Moisture Change", 4], ["inclinometer_tilt_deg", "Ground Tilt (degrees)", 2],
+      ["pore_pressure_kpa", "Pore Pressure (kPa)", 18], ["slope_deg", "Slope (degrees)", 38],
+      ["geology_fragility", "Geology Fragility (0–1)", 0.65], ["ndvi_index", "Vegetation NDVI (0–1)", 0.55],
+      ["road_cut_factor", "Road Cut Factor (0–1)", 0.45]
+    ];
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    function initModelInputs() {
+      document.getElementById("modelInputs").innerHTML = MODEL_FIELDS.map(([key, label, value]) =>
+        `<label class="small">${label}<input id="model-${key}" type="number" step="any" value="${value}" required /></label>`).join("");
+    }
 
     function initMap() {
       map = L.map("map").setView([25.6, 92.2], 6);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors"
-      }).addTo(map);
+      baseLayers.street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+      baseLayers.satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri" });
       markersLayer = L.layerGroup().addTo(map);
+    }
+
+    function setMapStyle(style) {
+      Object.entries(baseLayers).forEach(([name, layer]) => { if (map.hasLayer(layer)) map.removeLayer(layer); if (name === style) layer.addTo(map); });
     }
 
     function riskColor(level) {
@@ -349,14 +399,15 @@
 
       markersLayer.clearLayers();
       filtered.forEach(z => {
+        const rainfallLayer = document.getElementById("rainLayerToggle").checked;
         const marker = L.circleMarker([z.lat, z.lon], {
-          radius: z.risk_level === "CRITICAL" ? 12 : 9,
+          radius: rainfallLayer ? Math.max(8, Math.min(24, 7 + Number(z.rainfall_mm || 0) / 8)) : (z.risk_level === "CRITICAL" ? 12 : 9),
           color: "#0f172a",
           weight: 2,
           fillColor: riskColor(z.risk_level),
           fillOpacity: 0.9
         }).addTo(markersLayer);
-        marker.bindPopup(`<strong>${z.name}</strong><br>${z.district}, ${z.state}<br>Risk: <b>${z.risk_level}</b> • Rain: ${z.rainfall_mm} mm`);
+        marker.bindPopup(`<strong>${escapeHtml(z.name)}</strong><br>${escapeHtml(z.district)}, ${escapeHtml(z.state)}<br>Zone risk: <b>${escapeHtml(z.risk_level)}</b> • Zone rainfall reading: ${Number(z.rainfall_mm || 0)} mm${rainfallLayer ? " • circle size indicates recorded rainfall" : ""}`);
         marker.on("click", () => {
           selectZone(z.zone_id);
         });
@@ -365,22 +416,19 @@
       const active = zones.find(z => z.zone_id === selectedZoneId) || filtered[0] || zones[0];
       if (active) {
         map.setView([active.lat, active.lon], 7);
-        const rain = Number(active.rainfall_mm || 40);
-        const soil = Number(active.soil_moisture || 0.6);
-        const score = Math.min(99, Math.round(rain * 0.65 + soil * 30 + (active.risk_level === "CRITICAL" ? 15 : 0)));
         const pill = document.getElementById("aiRiskPill");
-        pill.textContent = active.risk_level;
-        pill.className = `risk-pill pill-${active.risk_level}`;
-        document.getElementById("aiScore").textContent = `${score} / 100`;
-        document.getElementById("aiWindow").textContent = active.risk_level === "CRITICAL" ? "Next 0–6 hrs (Urgent)" : "Next 12–24 hrs";
-        document.getElementById("aiExplanation").textContent =
-          `Zone ${active.zone_id} (${active.district}, ${active.state}) shows ${rain} mm rainfall and ${(soil * 100).toFixed(0)}% soil moisture, driving ${active.risk_level} slope instability risk.`;
-        document.getElementById("zoneImpact").textContent =
-          `Road: ${active.road || "Mountain Corridor"} • Villages: ${active.villages || active.district}`;
+        pill.textContent = "NOT SCORED";
+        pill.className = "risk-pill pill-MODERATE";
+        document.getElementById("aiScore").textContent = "—";
+        document.getElementById("aiWindow").textContent = "Not available";
+        document.getElementById("aiExplanation").textContent = "Zone risk is the backend's threshold/demo reading, not a model score. Enter model features to request a synthetic prototype explanation.";
+        document.getElementById("zoneImpact").textContent = `Sample map zone at ${active.lat}, ${active.lon}. No verified village, road status, or official hazard layer is connected.`;
+        const rain = Number(active.rainfall_mm || 0);
+        const soil = Number(active.soil_moisture || 0);
 
         document.getElementById("sRain").textContent = `${rain} mm`;
         document.getElementById("sSoil").textContent = `${(soil * 100).toFixed(0)}%`;
-        document.getElementById("sTilt").textContent = active.risk_level === "CRITICAL" ? "8.6°" : active.risk_level === "HIGH" ? "4.8°" : "1.9°";
+        document.getElementById("sTilt").textContent = active.tilt_deg == null ? "—" : `${Number(active.tilt_deg).toFixed(2)}°`;
       }
 
       const alertsBox = document.getElementById("alertsList");
@@ -388,10 +436,11 @@
         ? alerts.map(a => `
             <div class="item">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <strong>${a.zone_id} • <span class="risk-pill pill-${a.risk_level}">${a.risk_level}</span></strong>
-                <button onclick="verifyAlert('${a.alert_id}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button>
+                <strong>${escapeHtml(a.zone_id)} • <span class="risk-pill pill-${escapeHtml(a.risk_level)}">${escapeHtml(a.risk_level)}</span> • ${escapeHtml(a.status)}${a.is_test ? " • TEST" : ""}</strong>
+                ${!a.is_test && !["RESOLVED", "DISMISSED"].includes(a.status) ? `<span><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','ACKNOWLEDGE')">Acknowledge</button> <button onclick="verifyAlert('${escapeHtml(a.alert_id)}')">${a.verified ? "Dispatched ✓" : "Verify & Dispatch"}</button><button onclick="actOnAlert('${escapeHtml(a.alert_id)}','RESOLVE')">Resolve</button></span>` : ""}
               </div>
-              <div class="small" style="margin-top:4px;">${a.message}</div>
+              <div class="small" style="margin-top:4px;">${escapeHtml(a.message)}</div>
+              <details><summary>Notification history (${(a.history || []).length})</summary>${(a.history || []).map(h => `<div class="small">${escapeHtml(h.timestamp)} · ${escapeHtml(h.event)} · ${escapeHtml(h.status)}</div>`).join("")}</details>
             </div>`).join("")
         : `<div class="small">No active alerts yet. Trigger an alert or simulate a storm.</div>`;
 
@@ -399,9 +448,11 @@
       repBox.innerHTML = reports.length
         ? reports.map(r => `
             <div class="item">
-              <strong>${r.zone_id} — ${r.reporter_name}</strong> <span class="small">(${r.location || "Field"})</span>
-              <p class="small" style="margin-top:4px;">${r.description}</p>
+              <strong>${escapeHtml(r.zone_id)} — ${escapeHtml(r.reporter_name)}</strong> <span class="small">(${escapeHtml(r.location || "Field")})</span> <span class="risk-pill">${escapeHtml(r.status || "QUEUED OFFLINE")}</span>
+              <p class="small" style="margin-top:4px;">${escapeHtml(r.description)}</p>
+              <p class="small">${escapeHtml(r.created_at || "Saved locally")} · ${r.latitude != null ? `${escapeHtml(r.latitude)}, ${escapeHtml(r.longitude)}` : "No GPS attached"}</p>
               ${r.photo_url ? `<img src="${r.photo_url}" alt="Report photo" style="max-height:110px;border-radius:6px;margin-top:6px;" />` : ""}
+              ${r.status === "PENDING_REVIEW" ? `<button onclick="reviewCitizenReport('${escapeHtml(r.report_id)}','VERIFIED')">Mark verified</button> <button onclick="reviewCitizenReport('${escapeHtml(r.report_id)}','REJECTED')">Reject</button>` : ""}
             </div>`).join("")
         : `<div class="small">No citizen reports submitted yet.</div>`;
 
@@ -413,9 +464,11 @@
           <td><strong>${z.zone_id}</strong></td>
           <td>${z.district}, ${z.state}</td>
           <td><span class="risk-pill pill-${z.risk_level}">${z.risk_level}</span></td>
-          <td class="small">${z.road || "Monitor"} (${z.risk_level === "CRITICAL" ? "P1 Immediate" : z.risk_level === "HIGH" ? "P2 Standby" : "P3 Routine"})</td>
+          <td class="small">Map context only • not verified</td>
         </tr>`).join("");
     }
+
+    function renderMap() { renderAll(); }
 
     async function loadBackendState() {
       try {
@@ -441,9 +494,9 @@
           const apiReports = await rRes.json();
           if (Array.isArray(apiReports)) reports = apiReports;
         }
-        document.getElementById("statusBadge").textContent = "Online • Live Sync";
+        document.getElementById("statusBadge").textContent = "Backend connected • data source varies";
       } catch (_) {
-        document.getElementById("statusBadge").textContent = "Offline Fallback • Local Preview";
+        document.getElementById("statusBadge").textContent = "Offline • sample zones only";
       }
       renderAll();
     }
@@ -456,6 +509,8 @@
 
     function resetHistoryForZone(id) {
       historyRequestId++;
+      historyRecords = [];
+      drawHistoryChart();
       clearHistoricalReading();
       document.getElementById("historyCount").textContent = "No readings loaded";
       document.getElementById("historyMessage").textContent = "Zone changed. Select a time point to load recorded history for " + id + ".";
@@ -516,6 +571,75 @@
       await loadBackendState();
     }
 
+    async function actOnAlert(alertId, action) {
+      try {
+        const response = await fetch(`/api/v1/alerts/${encodeURIComponent(alertId)}/action`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action })
+        });
+        if (!response.ok) throw new Error("Alert action failed");
+        await loadBackendState();
+      } catch (error) { alert(error.message); }
+    }
+
+    async function reviewCitizenReport(reportId, status) {
+      try {
+        const response = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/verify`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        if (!response.ok) throw new Error("Report review failed");
+        await loadBackendState();
+      } catch (error) { alert(error.message); }
+    }
+
+    async function runModelExplanation() {
+      const features = Object.fromEntries(MODEL_FIELDS.map(([key]) => [key, Number(document.getElementById(`model-${key}`).value)]));
+      const target = document.getElementById("modelDrivers");
+      target.textContent = "Calculating test explanation…";
+      try {
+        const response = await fetch("/api/v1/model/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ features, is_test: true }) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail?.message || data.detail || "Model prediction failed");
+        document.getElementById("aiRiskPill").textContent = `${data.tier} • TEST`;
+        document.getElementById("aiRiskPill").className = `risk-pill pill-${data.tier}`;
+        document.getElementById("aiScore").textContent = `${data.risk_score} / 100 • TEST`;
+        document.getElementById("aiWindow").textContent = "No event timing estimate";
+        document.getElementById("aiExplanation").textContent = data.warning;
+        target.innerHTML = `<strong>Largest model contributions (raw model-margin units)</strong>` + data.top_drivers.map(d => {
+          const width = Math.max(3, Math.min(100, Math.abs(Number(d.impact)) * 100));
+          return `<div class="driver"><span>${escapeHtml(d.label)} (${escapeHtml(d.input_value)})</span><span class="driver-track"><i class="driver-bar" style="display:block;width:${width}%"></i></span><span>${Number(d.impact).toFixed(3)}</span></div>`;
+        }).join("");
+      } catch (error) { target.textContent = error.message; }
+    }
+
+    async function loadModelEvaluation() {
+      const box = document.getElementById("evaluationMetrics");
+      box.textContent = "Loading…";
+      try {
+        const response = await fetch("/api/v1/model/evaluation");
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Evaluation unavailable");
+        box.innerHTML = [["Precision", data.precision], ["Recall", data.recall], ["PR-AUC", data.pr_auc], ["Synthetic samples", data.sample_count]].map(([label, value]) => `<div class="metric"><div class="label">${label}</div><div class="val">${label === "Synthetic samples" ? value : `${(Number(value) * 100).toFixed(1)}%`}</div></div>`).join("");
+        document.getElementById("evaluationMessage").textContent = data.message;
+      } catch (error) { box.textContent = error.message; }
+    }
+
+    async function uploadHistoricalEvaluation(event) {
+      event.preventDefault();
+      const file = document.getElementById("evaluationCsv").files[0];
+      if (!file) return;
+      const form = new FormData(); form.append("file", file);
+      const message = document.getElementById("evaluationMessage"); message.textContent = "Evaluating uploaded CSV…";
+      try {
+        const response = await fetch("/api/v1/model/evaluation/history", { method: "POST", body: form });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail?.message || data.detail || "Historical evaluation failed");
+        document.getElementById("evaluationMetrics").innerHTML = [["Precision", data.precision], ["Recall", data.recall], ["PR-AUC", data.pr_auc], ["Labeled rows", data.sample_count]].map(([label, value]) => `<div class="metric"><div class="label">${label}</div><div class="val">${label === "Labeled rows" ? value : `${(Number(value) * 100).toFixed(1)}%`}</div></div>`).join("");
+        message.textContent = data.message;
+      } catch (error) { message.textContent = error.message; }
+    }
+
     async function pushTelemetry() {
       const rain = parseFloat(document.getElementById("inRain").value) || 0;
       const tilt = parseFloat(document.getElementById("inTilt").value) || 0;
@@ -547,6 +671,8 @@
         }
         const records = await response.json();
         if (requestId !== historyRequestId || requestedZoneId !== selectedZoneId) return null;
+        historyRecords = records;
+        drawHistoryChart();
         count.textContent = records.length + " recorded reading(s) • " + requestedZoneId;
         message.textContent = records.length
           ? "History loaded. Choose T-24, T-12, T-6, T-3 or T-1 to replay the nearest recorded reading."
@@ -558,6 +684,33 @@
         message.textContent = error.message;
         return [];
       }
+    }
+
+    function drawHistoryChart() {
+      const canvas = document.getElementById("historyChart");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      const width = canvas.clientWidth || 900, height = 170;
+      canvas.width = width * (window.devicePixelRatio || 1); canvas.height = height * (window.devicePixelRatio || 1);
+      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#94a3b8"; ctx.font = "12px system-ui";
+      if (!historyRecords.length) { ctx.fillText("No recorded readings to plot", 12, 25); return; }
+      const rank = { LOW: 1, MODERATE: 2, HIGH: 3, CRITICAL: 4 };
+      const left = 42, right = width - 14, top = 14, bottom = height - 30;
+      ctx.strokeStyle = "#475569"; ctx.lineWidth = 1;
+      for (let i = 1; i <= 4; i++) { const y = bottom - ((i - 1) / 3) * (bottom - top); ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); ctx.fillText(["LOW", "MOD", "HIGH", "CRIT"][i - 1], 2, y + 4); }
+      const data = [...historyRecords].sort((a,b) => new Date(a.recorded_at) - new Date(b.recorded_at));
+      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath();
+      data.forEach((record, i) => {
+        const x = left + (data.length === 1 ? 0 : (i / (data.length - 1)) * (right - left));
+        const y = bottom - (((rank[record.risk_level] || 1) - 1) / 3) * (bottom - top);
+        if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        ctx.fillStyle = record.is_test ? "#fbbf24" : "#38bdf8"; ctx.fillRect(x - 2, y - 2, 5, 5);
+      });
+      ctx.stroke();
+      ctx.fillStyle = "#94a3b8"; ctx.fillText(new Date(data[0].recorded_at).toLocaleTimeString(), left, height - 7);
+      ctx.fillText(new Date(data[data.length - 1].recorded_at).toLocaleTimeString(), Math.max(left, right - 90), height - 7);
     }
 
     function clearHistoricalReading() {
@@ -608,40 +761,113 @@
       } catch (_) {}
     }
 
+    function openReportQueue() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open("ner-report-queue", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("reports", { keyPath: "queue_id" });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    async function storeQueuedReport(report) {
+      const db = await openReportQueue();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("reports", "readwrite");
+        tx.objectStore("reports").put(report);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }
+
+    async function listQueuedReports() {
+      const db = await openReportQueue();
+      const result = await new Promise((resolve, reject) => {
+        const request = db.transaction("reports").objectStore("reports").getAll();
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      db.close(); return result;
+    }
+
+    async function deleteQueuedReport(queueId) {
+      const db = await openReportQueue();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("reports", "readwrite"); tx.objectStore("reports").delete(queueId);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }
+
+    async function sendCitizenReport(report) {
+      const body = new FormData();
+      for (const [key, value] of Object.entries(report)) if (value != null) body.append(key, value);
+      const response = await fetch("/api/v1/reports", { method: "POST", body });
+      if (!response.ok) throw new Error(`Report upload failed (${response.status})`);
+      return (await response.json()).report;
+    }
+
     async function submitCitizenReport(e) {
       e.preventDefault();
-      const name = document.getElementById("repName").value;
-      const loc = document.getElementById("repLocation").value;
-      const desc = document.getElementById("repDesc").value;
       const fileInput = document.getElementById("repPhoto");
-      const previewUrl = fileInput.files && fileInput.files[0] ? URL.createObjectURL(fileInput.files[0]) : null;
-
-      const formData = new FormData();
-      formData.append("zone_id", selectedZoneId);
-      formData.append("reporter_name", name);
-      formData.append("description", `[${loc}] ${desc}`);
-      if (fileInput.files && fileInput.files[0]) {
-        formData.append("photo", fileInput.files[0]);
-      }
-
+      const queued = {
+        queue_id: crypto.randomUUID(), client_report_id: "local-" + crypto.randomUUID(), zone_id: selectedZoneId,
+        reporter_name: document.getElementById("repName").value,
+        location: document.getElementById("repLocation").value,
+        description: document.getElementById("repDesc").value,
+        latitude: reportGps?.latitude ?? null, longitude: reportGps?.longitude ?? null,
+        photo: fileInput.files?.[0] || null, client_created_at: new Date().toISOString()
+      };
       try {
-        await fetch("/api/v1/reports", { method: "POST", body: formData });
-      } catch (_) {}
-
-      reports.unshift({
-        zone_id: selectedZoneId,
-        reporter_name: name,
-        location: loc,
-        description: desc,
-        photo_url: previewUrl
-      });
+        if (!navigator.onLine) throw new Error("offline");
+        const report = await sendCitizenReport(queued);
+        reports.unshift(report);
+      } catch (_) {
+        try {
+          await storeQueuedReport(queued);
+          reports.unshift({ ...queued, status: "QUEUED OFFLINE", created_at: queued.client_created_at, photo_url: queued.photo ? URL.createObjectURL(queued.photo) : null });
+        } catch (storageError) { alert("Could not save this report in browser storage. Please keep the page open and retry."); return; }
+      }
       document.getElementById("repDesc").value = "";
-      fileInput.value = "";
+      fileInput.value = ""; reportGps = null;
+      document.getElementById("gpsStatus").textContent = "Location is optional";
       renderAll();
     }
 
+    function captureReportLocation() {
+      const status = document.getElementById("gpsStatus");
+      if (!navigator.geolocation) { status.textContent = "GPS unavailable in this browser"; return; }
+      status.textContent = "Requesting GPS permission…";
+      navigator.geolocation.getCurrentPosition(position => {
+        reportGps = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+        status.textContent = `GPS saved: ${reportGps.latitude.toFixed(5)}, ${reportGps.longitude.toFixed(5)}`;
+      }, error => { status.textContent = error.code === 1 ? "GPS permission denied" : "GPS location unavailable"; }, { enableHighAccuracy: true, timeout: 12000 });
+    }
+
+    async function syncOfflineReports() {
+      try {
+        const queuedReports = await listQueuedReports();
+        for (const queued of queuedReports) {
+          reports = reports.filter(item => item.queue_id !== queued.queue_id);
+          if (!navigator.onLine) {
+            reports.push({ ...queued, status: "QUEUED OFFLINE", created_at: queued.client_created_at, photo_url: queued.photo ? URL.createObjectURL(queued.photo) : null });
+            continue;
+          }
+          try {
+            const report = await sendCitizenReport(queued);
+            await deleteQueuedReport(queued.queue_id);
+            reports.unshift(report);
+          } catch (_) {
+            reports.push({ ...queued, status: "QUEUED OFFLINE", created_at: queued.client_created_at, photo_url: queued.photo ? URL.createObjectURL(queued.photo) : null });
+          }
+        }
+        renderAll();
+      } catch (_) { /* Browser storage may be unavailable; keep the report form usable. */ }
+    }
+
     initMap();
-    loadBackendState();
+    initModelInputs();
+    loadBackendState().then(syncOfflineReports);
+    window.addEventListener("online", syncOfflineReports);
   </script>
   <script src="/static/siren.js"></script>
 </body>
